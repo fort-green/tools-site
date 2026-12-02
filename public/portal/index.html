@@ -191,6 +191,8 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
 .ptile .wx-next{font-size:15px;color:var(--body);line-height:1.4}
 .ptile .wx-status{font-size:14px;font-weight:700;padding:8px 10px;border:1px solid currentColor}
 .ptile .wx-days{display:grid;grid-template-columns:1fr 1fr;gap:8px}.ptile .wx-day{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border:1px solid var(--line);font-size:13px;line-height:1.35;color:var(--body)}.ptile .wx-day b{font-size:13px;color:var(--ink)}.ptile .wx-day .t{font-family:Antonio,'Arial Narrow',sans-serif;font-weight:700;font-size:26px;line-height:1;color:var(--ink)}.ptile .wx-day small{font-size:13px;font-weight:600;color:var(--muted)}.ptile .wx-day .wx-arrow{vertical-align:-2px}.ptile .wx-day.wx-caution{border-color:#8a5a00}.ptile .wx-day.wx-stop{border-color:#b42318}
+.ptile .wx-alert{margin:0;padding:10px 12px;border:1px solid currentColor;font-size:15px;font-weight:700;line-height:1.4}.ptile .wx-alert span{display:block;font-weight:400;color:var(--body);font-size:14px}
+.ptile .wx-alert.awning{color:var(--warn);background:var(--warn-soft)}.ptile .wx-alert.strong{color:var(--err);background:var(--err-soft)}
 .ptile .wx-empty{margin-top:auto}.ptile .wx-empty p{margin:0}
 .ptile .wx-issue{margin:auto 0 0;color:var(--muted)}
 .ptile .lv-slide + .lv-slide{border-top:1px solid var(--line);padding-top:14px}
@@ -1333,6 +1335,22 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
     clearInterval(TL.timer);
     TL.timer = setInterval(function () { if (!document.hidden) loadTileLive(S.venue, true); }, 20000);
   }
+  /* Wind warning on the weather tile: the first hour in the next 36 hours with gusts at the awning or strong level. */
+  var WIND = { awning: 24, strong: 35 };
+  function windAlertHTML(fc) {
+    var hours = (fc && fc.hours) || [], now = Date.now(), until = now + 36 * 3600000, hit = [];
+    hours.forEach(function (h) {
+      var t = Date.parse(h.t), g = FGWeather.mph(h.gust != null ? h.gust : h.maxGust);
+      if (t >= now - 1800000 && t <= until && g != null && g >= WIND.awning) hit.push({ t: h.t, mph: g });
+    });
+    if (!hit.length) return "";
+    var peak = hit.reduce(function (a, x) { return x.mph > a.mph ? x : a; });
+    var strong = peak.mph >= WIND.strong, first = hit[0];
+    var head = strong ? "Close awnings and secure furniture, signs and gazebos" : "Close awnings";
+    var when = first === peak ? "Gusts up to " + peak.mph + " mph " + FGWeather.atWhen(peak.t) + "."
+      : "Gusts reach " + first.mph + " mph " + FGWeather.atWhen(first.t) + ", peaking at " + peak.mph + " mph " + FGWeather.atWhen(peak.t) + ".";
+    return '<p class="wx-alert ' + (strong ? "strong" : "awning") + '" role="status">' + head + '<span>' + when + '</span></p>';
+  }
   async function loadTileWeather(v) {
     var b = $("pt-weather").querySelector("[data-b]"), f = $("pt-weather").querySelector("[data-f]");
     b.innerHTML = '<p class="wx-issue">Loading weather…</p>'; f.textContent = "Met Office forecast";
@@ -1342,7 +1360,11 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
       if (!g || g.lat == null || g.lng == null) { b.innerHTML = '<p class="wx-issue">This venue doesn’t have a map location yet, so there’s no forecast. Fort Green can add it to the venue.</p>'; return; }
       var fcs = await FGWeather.forecasts(sb, [{ lat: g.lat, lon: g.lng }], { daily: true });
       if (v !== S.venue) return;
-      b.innerHTML = FGWeather.slideHTML({ id: "", label: g.name, place: g.address }, fcs[0]).replace(/^<a class="wx-slide" href="[^"]*"/, '<div class="wx-slide"').replace(/<\/a>$/, "</div>");
+      // Same levels as the emailed wind warnings for pubs (weather function: 24 mph retract awnings, 35 mph secure everything).
+      // The outlook days get the matching border; the generic "your limit" line is left out because it is worded for the hub.
+      b.innerHTML = FGWeather.slideHTML({ id: "", label: g.name, place: g.address, caution_gust_mph: WIND.awning, stop_gust_mph: WIND.strong }, fcs[0])
+        .replace(/^<a class="wx-slide" href="[^"]*">/, '<div class="wx-slide">' + windAlertHTML(fcs[0])).replace(/<\/a>$/, "</div>")
+        .replace(/<div class="wx-status[^"]*">[^<]*<\/div>/, "");
       if (fcs[0] && fcs[0].fetchedAt) f.textContent = "Met Office forecast, updated " + FGWeather.hhmm(fcs[0].fetchedAt);
     } catch (e) { if (v === S.venue) b.innerHTML = '<p class="wx-issue">Weather is unavailable right now.</p>'; }
   }
