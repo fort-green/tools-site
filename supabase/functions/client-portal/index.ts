@@ -165,6 +165,12 @@ Deno.serve(async (req) => {
       return json({ shifts, capacity: v?.capacity ?? null, warn_pct: v?.warn_pct ?? 90, at: new Date().toISOString() });
     }
 
+    if (p.action === "venue_geo") {
+      // Portal weather tile: the venue's name, address and map pin from Staff Check-In.
+      if (!(await canVenue(p.venue_id))) return json({ error: "Not allowed" }, 403);
+      return json(await checkin("portal_venue_geo", { p_key: key, p_venue: p.venue_id }));
+    }
+
     if (p.action === "set_capacity") {
       if (isStaff !== true) return json({ error: "Only Fort Green staff can do this." }, 403);
       if (!isUuid(p.venue_id)) return json({ error: "Bad venue" }, 400);

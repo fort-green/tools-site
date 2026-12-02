@@ -5,6 +5,8 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="/config.js"></script>
 <script src="/auth-guard.js"></script>
+<script src="/wx.js"></script>
+<script src="/live.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Client portal | Fort Green</title>
@@ -174,6 +176,30 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
 .lv-bar i{position:absolute;left:0;top:0;bottom:0;background:var(--ok)}
 .lv-bar.warn i{background:var(--warn)} .lv-bar.bad i{background:var(--err)}
 .lv-bar u{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink)}
+/* Top tiles: venue weather and live door count (the same tiles as the hub). Scoped so the Live now tab's styles don't clash. */
+.ptiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:24px;margin:0 0 28px}
+.ptile{display:flex;flex-direction:column;gap:14px;min-height:340px;padding:26px;border:1px solid var(--ink);background:var(--surface);color:var(--ink);position:relative;overflow:hidden}
+.ptile .tag{align-self:flex-start;padding:6px 12px;border:1px solid currentColor;font-size:13px;font-weight:700}
+.ptile .pt-body{display:flex;flex-direction:column;flex:1;gap:12px}
+.ptile .foot{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:14px;font-size:14px;color:var(--muted)}
+.ptile .go{font-size:14px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink);background:none;border:0;padding:0;cursor:pointer;text-decoration:none}
+.ptile .go:hover{text-decoration:underline;text-underline-offset:4px}
+.ptile .wx-slide{display:flex;flex-direction:column;gap:10px;color:inherit;text-decoration:none;flex:1}
+.ptile .wx-place{display:flex;flex-direction:column;gap:2px}.ptile .wx-place b{font-size:20px;font-weight:700}.ptile .wx-place span{font-size:14px;color:var(--muted)}
+.ptile .wx-now{display:flex;align-items:baseline;gap:12px;margin-top:auto}.ptile .wx-now b{font-family:Antonio,'Arial Narrow',sans-serif;font-size:72px;line-height:.9;font-weight:700}.ptile .wx-now span{font-size:17px;color:var(--body)}
+.ptile .wx-wind{display:flex;align-items:center;gap:8px;font-size:17px}.ptile .wx-arrow{flex:none}
+.ptile .wx-next{font-size:15px;color:var(--body);line-height:1.4}
+.ptile .wx-status{font-size:14px;font-weight:700;padding:8px 10px;border:1px solid currentColor}
+.ptile .wx-empty{margin-top:auto}.ptile .wx-empty p{margin:0}
+.ptile .wx-issue{margin:auto 0 0;color:var(--muted)}
+.ptile .lv-slide + .lv-slide{border-top:1px solid var(--line);padding-top:14px}
+.ptile .lv-note{margin:0;font-size:14px;font-weight:700}
+.ptile .lv-bar{height:10px;border:1px solid var(--ink);background:none;position:static;margin:0}
+.ptile .lv-bar i{position:static;display:block;height:100%;background:var(--ink)}
+.ptile .lv-pct{margin:0;font-size:15px;font-weight:700}.ptile .lv-in{margin:0;font-size:15px;color:var(--body);line-height:1.4}
+.ptile .lv-caution{color:#8a5a00}.ptile .lv-bar.lv-caution{border-color:#8a5a00}.ptile .lv-bar.lv-caution i{background:#c27c00}
+.ptile .lv-stop{color:var(--err)}.ptile .lv-bar.lv-stop{border-color:var(--err)}.ptile .lv-bar.lv-stop i{background:var(--err)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .ptile .lv-caution{color:#ffd666}}
 </style>
 </head>
 <body>
@@ -208,6 +234,18 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
     <div class="previewbar" id="previewbar" role="status" hidden>
       <span id="preview-text">Previewing as a client. Changes are switched off.</span>
       <button class="btn sm" type="button" id="preview-off">Exit preview</button>
+    </div>
+    <div class="ptiles" aria-label="Your venue right now">
+      <div class="ptile" id="pt-weather">
+        <span class="tag">Live weather</span>
+        <div class="pt-body" data-b><p class="wx-issue">Loading weather…</p></div>
+        <div class="foot"><span data-f>Met Office forecast</span></div>
+      </div>
+      <div class="ptile" id="pt-live">
+        <span class="tag">Live capacity</span>
+        <div class="pt-body" data-b aria-live="polite"><p class="wx-issue">Loading door count…</p></div>
+        <div class="foot"><span data-f>Staff Check-In clicker</span><button type="button" class="go" data-goto="counts">Door counts</button></div>
+      </div>
     </div>
     <nav class="tabs" aria-label="Portal sections">
       <a href="#bookings" data-tab="bookings">Bookings</a>
@@ -1286,12 +1324,56 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
     if (S.tab !== "booking") loadBookingCount();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
+  /* ---------- top tiles: weather at the venue (its map pin in Staff Check-In) and the live door count ---------- */
+  var TL = { timer: null, geo: {} };
+  function loadTiles() {
+    if (!S.venue) return;
+    loadTileWeather(S.venue); loadTileLive(S.venue);
+    clearInterval(TL.timer);
+    TL.timer = setInterval(function () { if (!document.hidden) loadTileLive(S.venue, true); }, 20000);
+  }
+  async function loadTileWeather(v) {
+    var b = $("pt-weather").querySelector("[data-b]"), f = $("pt-weather").querySelector("[data-f]");
+    b.innerHTML = '<p class="wx-issue">Loading weather…</p>'; f.textContent = "Met Office forecast";
+    try {
+      var g = TL.geo[v] || (TL.geo[v] = await api({ action: "venue_geo", venue_id: v }));
+      if (v !== S.venue) return;
+      if (!g || g.lat == null || g.lng == null) { b.innerHTML = '<p class="wx-issue">This venue doesn’t have a map location yet, so there’s no forecast. Fort Green can add it to the venue.</p>'; return; }
+      var fcs = await FGWeather.forecasts(sb, [{ lat: g.lat, lon: g.lng }]);
+      if (v !== S.venue) return;
+      b.innerHTML = FGWeather.slideHTML({ id: "", label: g.name, place: g.address }, fcs[0]).replace(/^<a class="wx-slide" href="[^"]*"/, '<div class="wx-slide"').replace(/<\/a>$/, "</div>");
+      if (fcs[0] && fcs[0].fetchedAt) f.textContent = "Met Office forecast, updated " + FGWeather.hhmm(fcs[0].fetchedAt);
+    } catch (e) { if (v === S.venue) b.innerHTML = '<p class="wx-issue">Weather is unavailable right now.</p>'; }
+  }
+  async function loadTileLive(v, quiet) {
+    var b = $("pt-live").querySelector("[data-b]"), f = $("pt-live").querySelector("[data-f]");
+    if (!quiet) b.innerHTML = '<p class="wx-issue">Loading door count…</p>';
+    try {
+      var d = await api({ action: "venue_live", venue_id: v });
+      if (v !== S.venue) return;
+      var shifts = (d.shifts || []).map(function (s) { if (d.capacity) s.capacity = d.capacity; return s; });
+      if (!shifts.length) {
+        b.innerHTML = '<div class="wx-empty"><p>No shift is running at this venue right now. The live door count shows here when the team starts counting.</p></div>';
+        f.textContent = "Staff Check-In clicker"; return;
+      }
+      b.innerHTML = shifts.map(FGLive.slideHTML).join("");
+      b.querySelectorAll("a.lv-slide").forEach(function (a) { a.onclick = function (e) { e.preventDefault(); goTab("live"); }; });
+      var last = shifts.map(function (s) { return s.last_tap_at; }).filter(Boolean).sort().pop();
+      var m = last ? Math.round((Date.now() - Date.parse(last)) / 60000) : null;
+      f.textContent = last ? "Last count " + (m < 1 ? "just now" : m < 60 ? m + " min ago" : "at " + hm(last)) : "No counts yet";
+    } catch (e) { if (!quiet && v === S.venue) b.innerHTML = '<p class="wx-issue">The live count is unavailable right now.</p>'; }
+  }
+  // Open a tab from a tile and bring the tabs into view.
+  function goTab(t) { setTab(t); setHash(); document.querySelector(".tabs").scrollIntoView({ behavior: "smooth", block: "start" }); }
+  document.querySelectorAll("[data-goto]").forEach(function (b) { b.onclick = function () { goTab(b.dataset.goto); }; });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden && S.venue) loadTileLive(S.venue, true); });
+
   $("preview-on").addEventListener("click", function () { togglePreview(true); });
   $("preview-off").addEventListener("click", function () { togglePreview(false); });
   $("venue").addEventListener("change", function () {
     S.venue = $("venue").value; S.month = monthStart(new Date());
     try { localStorage.setItem("fg_portal_venue", S.venue); } catch (x) {}
-    setHash(); applyView(); msg(); loadTab();
+    setHash(); applyView(); msg(); loadTab(); loadTiles();
     if (S.tab !== "extra") loadRequests();
     if (S.tab !== "booking") loadBookingCount();
   });
@@ -1317,7 +1399,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
     applyView();
     S.month = monthStart(new Date());
     $("app").hidden = false;
-    setTab(h.tab);
+    setTab(h.tab); loadTiles();
     if (h.tab !== "extra") loadRequests();
     if (h.tab !== "booking") loadBookingCount();
   });
