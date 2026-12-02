@@ -75,9 +75,9 @@
     if (r.error) throw r.error;
     return r.data || [];
   }
-  async function forecasts(sb, places) {
+  async function forecasts(sb, places, opts) {
     if (!places.length) return [];
-    var r = await sb.functions.invoke("weather", { body: { places: places.map(function (p) { return { lat: p.lat, lon: p.lon }; }) } });
+    var r = await sb.functions.invoke("weather", { body: { places: places.map(function (p) { return { lat: p.lat, lon: p.lon }; }), daily: !!(opts && opts.daily) } });
     if (r.error || !r.data || !r.data.results) throw new Error("Weather is unavailable right now.");
     return r.data.results;
   }
@@ -90,6 +90,42 @@
     return null;
   }
 
+  // The next two days (tomorrow and the day after): from the Met Office daily forecast when it came back,
+  // otherwise worked out from the hourly forecast (marked "so far" when the hours don't cover the whole day).
+  function ldate(t) { return new Date(t).toLocaleDateString("en-GB", { timeZone: "Europe/London" }); }
+  function outlook(fc) {
+    var out = [];
+    for (var k = 1; k <= 2; k++) {
+      var day = new Date(Date.now() + k * 86400000), key = ldate(day);
+      var label = k === 1 ? "Tomorrow" : day.toLocaleDateString("en-GB", { weekday: "long", timeZone: "Europe/London" });
+      var dd = ((fc && fc.daily) || []).find(function (x) { return ldate(x.d) === key && (x.max != null || x.gust != null); });
+      if (dd) { out.push({ label: label, max: dd.max, min: dd.min, gust: mph(dd.gust), wind: mph(dd.wind), dir: dd.dir, pop: dd.pop, code: dd.code }); continue; }
+      var hs = ((fc && fc.hours) || []).filter(function (h) { return ldate(h.t) === key; });
+      if (!hs.length) continue;
+      var temps = hs.map(function (h) { return h.temp; }).filter(function (v) { return v != null; });
+      var gusts = hs.map(function (h) { return h.gust != null ? h.gust : h.maxGust; }).filter(function (v) { return v != null; });
+      var pops = hs.map(function (h) { return h.pop; }).filter(function (v) { return v != null; });
+      var mid = hs.find(function (h) { return new Date(h.t).toLocaleTimeString("en-GB", { hour: "2-digit", timeZone: "Europe/London" }) === "12"; }) || hs[Math.floor(hs.length / 2)];
+      out.push({ label: label, max: temps.length ? Math.max.apply(null, temps) : null, min: temps.length ? Math.min.apply(null, temps) : null,
+        gust: gusts.length ? mph(Math.max.apply(null, gusts)) : null, wind: mph(mid.wind), dir: mid.dir, pop: pops.length ? Math.max.apply(null, pops) : null, code: mid.code,
+        part: hs.length < 20 });
+    }
+    return out;
+  }
+  function outlookHTML(fc, place) {
+    var days = outlook(fc);
+    if (!days.length) return "";
+    var stop = place && place.stop_gust_mph, caution = place && place.caution_gust_mph;
+    return '<div class="wx-days">' + days.map(function (d) {
+      var lvl = d.gust != null && stop && d.gust >= stop ? " wx-stop" : d.gust != null && caution && d.gust >= caution ? " wx-caution" : "";
+      return '<div class="wx-day' + lvl + '"><b>' + esc(d.label) + (d.part ? ' <small>(so far)</small>' : "") + '</b>' +
+        '<span class="t">' + (d.max != null ? Math.round(d.max) + "°" : "–") + (d.min != null ? ' <small>/ ' + Math.round(d.min) + "°</small>" : "") + '</span>' +
+        '<span>' + esc(CODES[d.code] || "") + '</span>' +
+        '<span>' + (d.dir != null ? arrow(d.dir, 14) + " " : "") + 'Gusts <b>' + (d.gust != null ? d.gust + " mph" : "–") + '</b></span>' +
+        '<span>Rain chance ' + (d.pop != null ? Math.round(d.pop) + "%" : "–") + '</span></div>';
+    }).join("") + '</div>';
+  }
+
   function slideHTML(place, fc) {
     var s = summarise(fc, place), issue = problem(fc);
     var head = '<div class="wx-place"><b>' + esc(place.label) + '</b>' + (place.place && place.place !== place.label ? '<span>' + esc(place.place) + '</span>' : '') + '</div>';
@@ -98,6 +134,7 @@
       '<div class="wx-now"><b>' + (s.temp != null ? s.temp + "°" : "–") + '</b><span>' + esc(s.text) + '</span></div>' +
       '<div class="wx-wind">' + arrow(s.dir, 18) + '<span><b>' + (s.wind != null ? s.wind : "–") + '</b> mph ' + compass(s.dir) + ', gusts <b>' + (s.gust != null ? s.gust : "–") + '</b></span></div>' +
       '<div class="wx-next">Next 12 hours: gusts up to <b>' + (s.peak12 ? s.peak12.mph + " mph" : "–") + '</b>' + (s.peak12 ? " at " + hhmm(s.peak12.t) : "") + ', rain chance ' + s.pop12 + '%</div>' +
+      outlookHTML(fc, place) +
       (s.status ? '<div class="wx-status wx-' + s.status.level + '">' + esc(s.status.text) + '</div>' : '') +
       '</a>';
   }
@@ -114,7 +151,7 @@
         if (foot) foot.textContent = "Met Office forecast";
         return;
       }
-      var fcs = await forecasts(sb, places).catch(function () { return []; });
+      var fcs = await forecasts(sb, places, { daily: true }).catch(function () { return []; });
       body.innerHTML = '<div class="wx-gallery" tabindex="0" aria-label="Weather for your places">' +
         places.map(function (p, i) { return slideHTML(p, fcs[i]); }).join("") + '</div>' +
         (places.length > 1 ? '<div class="wx-dots" role="tablist">' + places.map(function (p, i) {
@@ -154,5 +191,5 @@
   }
 
   window.FGWeather = { CODES: CODES, esc: esc, mph: mph, compass: compass, hhmm: hhmm, dayLabel: dayLabel, when: when, atWhen: atWhen, arrow: arrow,
-    summarise: summarise, loadPlaces: loadPlaces, forecasts: forecasts, problem: problem, slideHTML: slideHTML, mountCard: mountCard };
+    summarise: summarise, outlook: outlook, outlookHTML: outlookHTML, loadPlaces: loadPlaces, forecasts: forecasts, problem: problem, slideHTML: slideHTML, mountCard: mountCard };
 })();

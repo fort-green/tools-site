@@ -190,6 +190,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
 .ptile .wx-wind{display:flex;align-items:center;gap:8px;font-size:17px}.ptile .wx-arrow{flex:none}
 .ptile .wx-next{font-size:15px;color:var(--body);line-height:1.4}
 .ptile .wx-status{font-size:14px;font-weight:700;padding:8px 10px;border:1px solid currentColor}
+.ptile .wx-days{display:grid;grid-template-columns:1fr 1fr;gap:8px}.ptile .wx-day{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border:1px solid var(--line);font-size:13px;line-height:1.35;color:var(--body)}.ptile .wx-day b{font-size:13px;color:var(--ink)}.ptile .wx-day .t{font-family:Antonio,'Arial Narrow',sans-serif;font-weight:700;font-size:26px;line-height:1;color:var(--ink)}.ptile .wx-day small{font-size:13px;font-weight:600;color:var(--muted)}.ptile .wx-day .wx-arrow{vertical-align:-2px}.ptile .wx-day.wx-caution{border-color:#8a5a00}.ptile .wx-day.wx-stop{border-color:#b42318}
 .ptile .wx-empty{margin-top:auto}.ptile .wx-empty p{margin:0}
 .ptile .wx-issue{margin:auto 0 0;color:var(--muted)}
 .ptile .lv-slide + .lv-slide{border-top:1px solid var(--line);padding-top:14px}
@@ -1339,7 +1340,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
       var g = TL.geo[v] || (TL.geo[v] = await api({ action: "venue_geo", venue_id: v }));
       if (v !== S.venue) return;
       if (!g || g.lat == null || g.lng == null) { b.innerHTML = '<p class="wx-issue">This venue doesn’t have a map location yet, so there’s no forecast. Fort Green can add it to the venue.</p>'; return; }
-      var fcs = await FGWeather.forecasts(sb, [{ lat: g.lat, lon: g.lng }]);
+      var fcs = await FGWeather.forecasts(sb, [{ lat: g.lat, lon: g.lng }], { daily: true });
       if (v !== S.venue) return;
       b.innerHTML = FGWeather.slideHTML({ id: "", label: g.name, place: g.address }, fcs[0]).replace(/^<a class="wx-slide" href="[^"]*"/, '<div class="wx-slide"').replace(/<\/a>$/, "</div>");
       if (fcs[0] && fcs[0].fetchedAt) f.textContent = "Met Office forecast, updated " + FGWeather.hhmm(fcs[0].fetchedAt);

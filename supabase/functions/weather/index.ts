@@ -5,6 +5,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const MO_URL = "https://data.hub.api.metoffice.gov.uk/sitespecific/v0/point/hourly";
+const MO_DAILY = "https://data.hub.api.metoffice.gov.uk/sitespecific/v0/point/daily";
+const DAILY_CACHE_MINUTES = 180; // the daily outlook changes slowly, so it is fetched less often
 const CACHE_MINUTES = 60;
 const DAILY_LIMIT = Number(Deno.env.get("METOFFICE_DAILY_LIMIT") ?? "340"); // free plan is 360 a day
 
@@ -43,6 +45,42 @@ function trim(api: any) {
   return { name: p.location?.name ?? null, distance: num(p.requestPointDistance), modelRun: p.modelRunDate ?? null, hours };
 }
 
+// Daily outlook (next few days): max/min temperature, wind, gusts, rain chance and weather type per day.
+// Field names follow the DataHub daily spot forecast; anything missing is left null and the page falls back to the hourly data.
+function trimDaily(api: any) {
+  const p = api?.features?.[0]?.properties ?? {};
+  const first = (t: any, ...k: string[]) => { for (const x of k) { const v = num(t[x]); if (v != null) return v; } return null; };
+  const max = (...v: (number | null)[]) => { const f = v.filter((x) => x != null) as number[]; return f.length ? Math.max(...f) : null; };
+  const days = (Array.isArray(p.timeSeries) ? p.timeSeries : []).slice(0, 7).map((t: any) => ({
+    d: t.time,
+    max: first(t, "dayMaxScreenTemperature", "dayUpperBoundMaxTemp"),
+    min: first(t, "nightMinScreenTemperature", "nightLowerBoundMinTemp"),
+    wind: first(t, "midday10MWindSpeed"),
+    dir: first(t, "midday10MWindDirection"),
+    gust: max(first(t, "midday10MWindGust"), first(t, "midnight10MWindGust"), first(t, "max10mWindGust")),
+    pop: max(first(t, "dayProbabilityOfPrecipitation"), first(t, "nightProbabilityOfPrecipitation")),
+    code: first(t, "daySignificantWeatherCode"),
+  }));
+  if (days.length && days.every((x: any) => x.max == null && x.gust == null)) console.log("daily keys", Object.keys(p.timeSeries?.[0] ?? {}).join(","));
+  return days;
+}
+
+async function dailyFor(admin: any, key: string | undefined, lat: number, lon: number) {
+  const k = "d:" + lat.toFixed(2) + "," + lon.toFixed(2);
+  const { data: cached } = await admin.from("wx_cache").select("data,fetched_at").eq("key", k).maybeSingle();
+  const age = cached ? (Date.now() - Date.parse(cached.fetched_at)) / 60000 : Infinity;
+  if (cached && age < DAILY_CACHE_MINUTES) return cached.data;
+  if (!key) return cached?.data ?? null;
+  const { data: allowed } = await admin.rpc("wx_take_call", { p_limit: DAILY_LIMIT });
+  if (allowed !== true) return cached?.data ?? null;
+  const q = new URLSearchParams({ latitude: String(lat), longitude: String(lon), excludeParameterMetadata: "true" });
+  const r = await fetch(`${MO_DAILY}?${q}`, { headers: { apikey: key, accept: "application/json" } });
+  if (!r.ok) { console.error("Met Office daily", r.status); return cached?.data ?? null; }
+  const days = trimDaily(await r.json());
+  await admin.from("wx_cache").upsert({ key: k, data: days, fetched_at: new Date().toISOString() });
+  return days;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
@@ -67,11 +105,13 @@ Deno.serve(async (req) => {
     const results = [];
     for (const p of places) {
       const lat = grid(p.lat), lon = grid(p.lon), k = lat.toFixed(2) + "," + lon.toFixed(2);
+      const daily = body.daily === true ? await dailyFor(admin, key, lat, lon).catch(() => null) : undefined;
+      const extra = daily !== undefined ? { daily } : {};
       const { data: cached } = await admin.from("wx_cache").select("data,fetched_at").eq("key", k).maybeSingle();
       const age = cached ? (Date.now() - Date.parse(cached.fetched_at)) / 60000 : Infinity;
-      if (cached && age < CACHE_MINUTES) { results.push({ ...cached.data, fetchedAt: cached.fetched_at }); continue; }
+      if (cached && age < CACHE_MINUTES) { results.push({ ...cached.data, ...extra, fetchedAt: cached.fetched_at }); continue; }
 
-      const stale = cached ? { ...cached.data, fetchedAt: cached.fetched_at, stale: true } : null;
+      const stale = cached ? { ...cached.data, ...extra, fetchedAt: cached.fetched_at, stale: true } : null;
       if (!key) { results.push(stale ?? { error: "not_configured" }); continue; }
       const { data: allowed } = await admin.rpc("wx_take_call", { p_limit: DAILY_LIMIT });
       if (allowed !== true) { results.push(stale ?? { error: "busy" }); continue; }
@@ -82,7 +122,7 @@ Deno.serve(async (req) => {
       const data = trim(await r.json());
       const fetchedAt = new Date().toISOString();
       await admin.from("wx_cache").upsert({ key: k, data, fetched_at: fetchedAt });
-      results.push({ ...data, fetchedAt });
+      results.push({ ...data, ...extra, fetchedAt });
     }
     return json({ results, source: "Met Office" });
   } catch (e) {
