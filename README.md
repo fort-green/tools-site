@@ -116,6 +116,8 @@ Every tool's Save as PDF builds a separate A4 portrait document with `FGReport` 
 - **Edge function `weather`** (source in `supabase/functions/weather/`): signed-in users only; takes up to 3 places, rounds each to a ~2 km grid point, serves cached forecasts from `wx_cache` for 60 minutes and otherwise calls the Met Office. Calls are counted per UTC day in `wx_usage` and stop at `METOFFICE_DAILY_LIMIT` (default 340, under the free plan's 360); after that it serves the last cached forecast. On a paid plan, raise that secret.
 - **Places:** table `wx_places` (owner-only RLS, max 3 per person enforced by a trigger), with optional caution/stop gust limits in mph.
 - **Place search:** postcodes.io (free, no key) for postcodes, outcodes, place names and "use my current location".
+- **Two-day outlook:** the function also fetches the Met Office daily forecast (cached 3 hours, key `d:<grid>`) when asked with `daily: true`.
+- **Wind warnings for pubs:** n8n workflow "FG Weather – wind warnings for pubs" runs at 7am and 3pm UK time. It calls the `weather` function with action `wind_alerts_due` (shared portal secret in the `x-fg-cp-secret` header), which reads venues whose type is Pub or bar in Staff Check-In (`portal_alert_venues`) and checks the next 36 hours for gusts of 24 mph (retract awnings) or 35 mph (secure everything); override with the secrets `AWNING_MPH` and `STRONG_MPH`. Each portal contact for the venue (`cp_venue_access`) gets an email, bcc tools@; with no contacts only tools@ gets it. The workflow then calls `wind_alert_sent`, which records the venue, day and level in `wind_alerts` so nobody is warned twice for the same day unless it gets worse. WhatsApp can replace or join the Gmail step later.
 
 ## Run sheet: what lives outside this repo
 

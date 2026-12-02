@@ -1,4 +1,5 @@
-// Fort Green weather: returns Met Office Global Spot hourly forecasts for up to 3 places.
+// Fort Green weather: returns Met Office Global Spot hourly forecasts for up to 3 places,
+// and (with the shared portal secret, from n8n) works out which pubs need a wind warning.
 // Signed-in hub users only. The Met Office key lives in the METOFFICE_API_KEY secret and never
 // reaches the browser. Forecasts are cached per ~2 km grid point for an hour (table wx_cache) and
 // calls are counted per UTC day (wx_usage) so the DataHub plan isn't exceeded.
@@ -17,6 +18,10 @@ const cors = {
 };
 const json = (b: unknown, status = 200) =>
   new Response(JSON.stringify(b), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
+const CHECKIN_URL = "https://yereihjkxbbnguvbjpcp.supabase.co";
+const CHECKIN_ANON =
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InllcmVpaGpreGJibmd1dmJqcGNwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM4MTY3MzUsImV4cCI6MjEwOTM5MjczNX0.678GmM_-HMw8dEsoDf6exVJ2196fE0afqdz02f9_OOk";
 
 const grid = (x: number) => Math.round(x * 50) / 50; // 0.02 degrees, about 2 km
 const num = (v: unknown) => (typeof v === "number" && isFinite(v) ? v : null);
@@ -81,11 +86,99 @@ async function dailyFor(admin: any, key: string | undefined, lat: number, lon: n
   return days;
 }
 
+// Hourly forecast for one grid point: from the cache if under an hour old, otherwise from the Met Office.
+async function hourlyFor(admin: any, key: string | undefined, lat: number, lon: number) {
+  const k = lat.toFixed(2) + "," + lon.toFixed(2);
+  const { data: cached } = await admin.from("wx_cache").select("data,fetched_at").eq("key", k).maybeSingle();
+  const age = cached ? (Date.now() - Date.parse(cached.fetched_at)) / 60000 : Infinity;
+  if (cached && age < CACHE_MINUTES) return { ...cached.data, fetchedAt: cached.fetched_at };
+  const stale = cached ? { ...cached.data, fetchedAt: cached.fetched_at, stale: true } : null;
+  if (!key) return stale ?? { error: "not_configured" };
+  const { data: allowed } = await admin.rpc("wx_take_call", { p_limit: DAILY_LIMIT });
+  if (allowed !== true) return stale ?? { error: "busy" };
+  const q = new URLSearchParams({ latitude: String(lat), longitude: String(lon), includeLocationName: "true", excludeParameterMetadata: "true" });
+  const r = await fetch(`${MO_URL}?${q}`, { headers: { apikey: key, accept: "application/json" } });
+  if (!r.ok) { console.error("Met Office", r.status, await r.text().catch(() => "")); return stale ?? { error: "unavailable" }; }
+  const data = trim(await r.json());
+  const fetchedAt = new Date().toISOString();
+  await admin.from("wx_cache").upsert({ key: k, data, fetched_at: fetchedAt });
+  return { ...data, fetchedAt };
+}
+
+// ---- Wind warnings for venues (pubs): called by n8n on a schedule with the shared portal secret ----
+// A venue is warned when gusts in the next 36 hours reach AWNING_MPH (retract awnings, the usual rating of a
+// Class 2 awning under BS EN 13561) or STRONG_MPH (strong enough to move furniture, signs and gazebos).
+// Each day is warned about once per level (table wind_alerts).
+const ALERT_TYPES = ["pub"];
+const AWNING_MPH = Number(Deno.env.get("WIND_AWNING_MPH") ?? "24");
+const STRONG_MPH = Number(Deno.env.get("WIND_STRONG_MPH") ?? "35");
+const MPH = 2.23694;
+const ldate = (t: string | number) => new Date(t).toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+
+async function windAlerts(req: Request, url: string, secret: string) {
+  const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const { data: ok } = await admin.rpc("cp_n8n_ok", { p_secret: secret });
+  if (ok !== true) return json({ error: "Not allowed" }, 403);
+  const p = await req.json().catch(() => ({}));
+
+  if (p.action === "wind_alert_sent") {
+    const rows = (Array.isArray(p.days) ? p.days : []).filter((d: any) => /^\d{4}-\d{2}-\d{2}$/.test(d?.date) && ["awning", "strong"].includes(d?.level))
+      .map((d: any) => ({ venue_id: p.venue_id, for_date: d.date, level: d.level, peak_mph: Math.round(Number(d.peak_mph) || 0), recipients: Number(p.recipients) || 0, sent_at: new Date().toISOString() }));
+    if (!/^[0-9a-f-]{36}$/i.test(String(p.venue_id)) || !rows.length) return json({ error: "Bad request" }, 400);
+    const { error } = await admin.from("wind_alerts").upsert(rows, { onConflict: "venue_id,for_date" });
+    if (error) throw error;
+    return json({ ok: true });
+  }
+  if (p.action !== "wind_alerts_due") return json({ error: "Unknown action" }, 400);
+
+  const { data: portalKey } = await admin.rpc("cp_checkin_key");
+  if (!portalKey) return json({ error: "Not connected to Staff Check-In." }, 503);
+  const vr = await fetch(`${CHECKIN_URL}/rest/v1/rpc/portal_alert_venues`, {
+    method: "POST", headers: { apikey: CHECKIN_ANON, Authorization: `Bearer ${CHECKIN_ANON}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ p_key: portalKey, p_types: ALERT_TYPES }),
+  });
+  const venues = await vr.json();
+  if (!vr.ok) throw new Error(venues?.message || "Staff Check-In error");
+  if (!venues.length) return json({ alerts: [], checked: 0 });
+
+  const key = Deno.env.get("METOFFICE_API_KEY");
+  const ids = venues.map((v: any) => v.id);
+  const { data: acc } = await admin.from("cp_venue_access").select("venue_id,email").in("venue_id", ids);
+  const { data: sent } = await admin.from("wind_alerts").select("venue_id,for_date,level").in("venue_id", ids).gte("for_date", ldate(Date.now()));
+  const done = new Map((sent ?? []).map((r: any) => [r.venue_id + "|" + r.for_date, r.level]));
+  const now = Date.now(), until = now + 36 * 3600000, alerts: any[] = [];
+
+  for (const v of venues) {
+    const fc: any = await hourlyFor(admin, key, grid(v.lat), grid(v.lng));
+    if (!fc?.hours?.length) continue;
+    const hrs = fc.hours.filter((h: any) => { const t = Date.parse(h.t); return t >= now - 1800000 && t <= until; })
+      .map((h: any) => ({ t: h.t, mph: Math.round(((h.gust ?? h.maxGust) ?? 0) * MPH), wind: Math.round((h.wind ?? 0) * MPH), dir: h.dir }));
+    const byDay = new Map<string, any[]>();
+    for (const h of hrs) if (h.mph >= AWNING_MPH) byDay.set(ldate(h.t), [...(byDay.get(ldate(h.t)) ?? []), h]);
+    const days: any[] = [];
+    for (const [date, hs] of byDay) {
+      const peak = hs.reduce((a, b) => (b.mph > a.mph ? b : a));
+      const level = peak.mph >= STRONG_MPH ? "strong" : "awning";
+      const prev = done.get(v.id + "|" + date);
+      if (prev === "strong" || prev === level) continue; // already warned at this level or worse
+      days.push({ date, level, peak_mph: peak.mph, peak_at: peak.t, from: hs[0].t, to: hs[hs.length - 1].t, hours: hs.length });
+    }
+    if (!days.length) continue;
+    alerts.push({
+      venue_id: v.id, venue: v.name, address: v.address, recipients: (acc ?? []).filter((a: any) => a.venue_id === v.id).map((a: any) => a.email),
+      level: days.some((d) => d.level === "strong") ? "strong" : "awning", days, awning_mph: AWNING_MPH, strong_mph: STRONG_MPH, forecast_at: fc.fetchedAt,
+    });
+  }
+  return json({ alerts, checked: venues.length });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
   try {
     const url = Deno.env.get("SUPABASE_URL")!;
+    const secret = req.headers.get("x-fg-cp-secret");
+    if (secret) return await windAlerts(req, url, secret);
     const user = createClient(url, Deno.env.get("SUPABASE_ANON_KEY")!, {
       global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } },
     });
@@ -104,25 +197,11 @@ Deno.serve(async (req) => {
 
     const results = [];
     for (const p of places) {
-      const lat = grid(p.lat), lon = grid(p.lon), k = lat.toFixed(2) + "," + lon.toFixed(2);
+      const lat = grid(p.lat), lon = grid(p.lon);
       const daily = body.daily === true ? await dailyFor(admin, key, lat, lon).catch(() => null) : undefined;
       const extra = daily !== undefined ? { daily } : {};
-      const { data: cached } = await admin.from("wx_cache").select("data,fetched_at").eq("key", k).maybeSingle();
-      const age = cached ? (Date.now() - Date.parse(cached.fetched_at)) / 60000 : Infinity;
-      if (cached && age < CACHE_MINUTES) { results.push({ ...cached.data, ...extra, fetchedAt: cached.fetched_at }); continue; }
-
-      const stale = cached ? { ...cached.data, ...extra, fetchedAt: cached.fetched_at, stale: true } : null;
-      if (!key) { results.push(stale ?? { error: "not_configured" }); continue; }
-      const { data: allowed } = await admin.rpc("wx_take_call", { p_limit: DAILY_LIMIT });
-      if (allowed !== true) { results.push(stale ?? { error: "busy" }); continue; }
-
-      const q = new URLSearchParams({ latitude: String(lat), longitude: String(lon), includeLocationName: "true", excludeParameterMetadata: "true" });
-      const r = await fetch(`${MO_URL}?${q}`, { headers: { apikey: key, accept: "application/json" } });
-      if (!r.ok) { console.error("Met Office", r.status, await r.text().catch(() => "")); results.push(stale ?? { error: "unavailable" }); continue; }
-      const data = trim(await r.json());
-      const fetchedAt = new Date().toISOString();
-      await admin.from("wx_cache").upsert({ key: k, data, fetched_at: fetchedAt });
-      results.push({ ...data, ...extra, fetchedAt });
+      const hourly = await hourlyFor(admin, key, lat, lon);
+      results.push({ ...hourly, ...extra });
     }
     return json({ results, source: "Met Office" });
   } catch (e) {
