@@ -203,6 +203,25 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
 .ptile .lv-caution{color:#8a5a00}.ptile .lv-bar.lv-caution{border-color:#8a5a00}.ptile .lv-bar.lv-caution i{background:#c27c00}
 .ptile .lv-stop{color:var(--err)}.ptile .lv-bar.lv-stop{border-color:var(--err)}.ptile .lv-bar.lv-stop i{background:var(--err)}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]) .ptile .lv-caution{color:#ffd666}}
+/* Weather tab */
+.wt .wx-alert{margin:0 0 24px;padding:14px 16px;border:1px solid currentColor;font-size:17px;font-weight:700;line-height:1.4}.wt .wx-alert span{display:block;font-weight:400;color:var(--body);font-size:15px;margin-top:2px}
+.wt .wx-alert.awning{color:var(--warn);background:var(--warn-soft)}.wt .wx-alert.strong{color:var(--err);background:var(--err-soft)}
+.wt .wx-alert.calm{color:var(--ok);background:var(--ok-soft)}
+.wt .panel h3{font-family:Antonio,'Arial Narrow',sans-serif;font-weight:700;text-transform:uppercase;font-size:24px;margin:0 0 14px}
+.wt .wt-now{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 16px;margin:0 0 16px}.wt .wt-now b{font-family:Antonio,'Arial Narrow',sans-serif;font-size:64px;line-height:.9}.wt .wt-now span{font-size:17px}
+.wt .dc-tile .wx-arrow{vertical-align:-2px}
+.wt-chart{overflow-x:auto;-webkit-overflow-scrolling:touch}.wt-chart svg{display:block;width:100%;min-width:600px;height:auto}.wt .dc-table td:not(:nth-child(2)){white-space:nowrap}.wt-chart text{font:12px Manrope,Arial,sans-serif;fill:var(--muted)}
+.wt-key{display:flex;flex-wrap:wrap;gap:8px 18px;list-style:none;padding:0;margin:10px 0 0;font-size:14px;color:var(--muted)}.wt-key li{display:flex;align-items:center;gap:6px}
+.wt-key i{display:inline-block;width:14px;height:10px}.wt-key .k-wind{background:var(--ink)}.wt-key .k-gust{background:var(--muted);opacity:.45}
+.wt-key .k-aw{height:0;border-top:3px dashed #c27c00}.wt-key .k-st{height:0;border-top:3px solid var(--err)}
+.wt .dc-table tr.warm td{background:var(--warn-soft)}.wt .dc-table tr.hot td{background:var(--err-soft)}
+.wt .dc-table td .wx-arrow{vertical-align:-3px;margin-right:4px}
+.wt details summary{cursor:pointer;font-weight:700;font-size:15px}.wt details[open] summary{margin-bottom:12px}
+.wt .tbl-wrap{overflow-x:auto}
+.wt .awn-cur{font-size:17px;margin:0 0 14px}.wt .awn-cur b{font-size:20px}
+.wt .awn-row{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}.wt .awn-row label.f{max-width:220px}
+.wt .awn-chips{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 0}.wt .awn-chips .chip{width:auto;padding:8px 12px;font-size:14px}
+
 </style>
 </head>
 <body>
@@ -242,7 +261,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
       <div class="ptile" id="pt-weather">
         <span class="tag">Live weather</span>
         <div class="pt-body" data-b><p class="wx-issue">Loading weather…</p></div>
-        <div class="foot"><span data-f>Met Office forecast</span></div>
+        <div class="foot"><span data-f>Met Office forecast</span><button type="button" class="go" data-goto="weather">Full forecast</button></div>
       </div>
       <div class="ptile" id="pt-live">
         <span class="tag">Live capacity</span>
@@ -253,6 +272,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
     <nav class="tabs" aria-label="Portal sections">
       <a href="#bookings" data-tab="bookings">Bookings</a>
       <a href="#live" data-tab="live">Live now</a>
+      <a href="#weather" data-tab="weather">Weather</a>
       <a href="#booking" data-tab="booking">New booking <span class="count" id="bk-count" hidden></span></a>
       <a href="#guests" data-tab="guests">Guest list</a>
       <a href="#documents" data-tab="documents">Documents</a>
@@ -416,6 +436,12 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
       <div class="sechead"><h2 class="display">Live now</h2><span class="hint" id="lv-at"></span></div>
       <div id="lv-list"></div>
       <p class="hint" style="font-size:13px">People inside, counted in and out by our door team. Updates every 20 seconds while this page is open. Counts are only as accurate as the clicker count on the door.</p>
+    </section>
+
+    <!-- WEATHER -->
+    <section id="t-weather" data-panel="weather" class="wt" hidden>
+      <div class="sechead"><h2 class="display">Weather</h2><span class="hint" id="wt-at"></span></div>
+      <div id="wt-body"><p class="hint">Loading weather…</p></div>
     </section>
 
     <!-- DOOR COUNTS -->
@@ -589,6 +615,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
     else if (S.tab === "invoicing") loadBilling();
     else if (S.tab === "access") loadAccess();
     else if (S.tab === "live") loadLive();
+    else if (S.tab === "weather") loadWeather();
     else if (S.tab === "guests") loadGuestShifts();
   }
   document.querySelector(".tabs").addEventListener("click", function (e) {
@@ -1336,16 +1363,22 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
     TL.timer = setInterval(function () { if (!document.hidden) loadTileLive(S.venue, true); }, 20000);
   }
   /* Wind warning on the weather tile: the first hour in the next 36 hours with gusts at the awning or strong level. */
+  // Pubs can set their awning's own rating in the Weather tab; it replaces the 24 mph awning level (as in the emails).
   var WIND = { awning: 24, strong: 35 };
-  function windAlertHTML(fc) {
+  function levels(g) {
+    var aw = g && g.venue_type === "pub" && g.awning_mph ? g.awning_mph : WIND.awning;
+    return { awning: aw, strong: Math.max(WIND.strong, aw), rated: !!(g && g.venue_type === "pub" && g.awning_mph) };
+  }
+  function windAlertHTML(fc, L) {
+    L = L || WIND;
     var hours = (fc && fc.hours) || [], now = Date.now(), until = now + 36 * 3600000, hit = [];
     hours.forEach(function (h) {
       var t = Date.parse(h.t), g = FGWeather.mph(h.gust != null ? h.gust : h.maxGust);
-      if (t >= now - 1800000 && t <= until && g != null && g >= WIND.awning) hit.push({ t: h.t, mph: g });
+      if (t >= now - 1800000 && t <= until && g != null && g >= L.awning) hit.push({ t: h.t, mph: g });
     });
     if (!hit.length) return "";
     var peak = hit.reduce(function (a, x) { return x.mph > a.mph ? x : a; });
-    var strong = peak.mph >= WIND.strong, first = hit[0];
+    var strong = peak.mph >= L.strong, first = hit[0];
     var head = strong ? "Close awnings and secure furniture, signs and gazebos" : "Close awnings";
     var when = first === peak ? "Gusts up to " + peak.mph + " mph " + FGWeather.atWhen(peak.t) + "."
       : "Gusts reach " + first.mph + " mph " + FGWeather.atWhen(first.t) + ", peaking at " + peak.mph + " mph " + FGWeather.atWhen(peak.t) + ".";
@@ -1362,8 +1395,9 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
       if (v !== S.venue) return;
       // Same levels as the emailed wind warnings for pubs (weather function: 24 mph retract awnings, 35 mph secure everything).
       // The outlook days get the matching border; the generic "your limit" line is left out because it is worded for the hub.
-      b.innerHTML = FGWeather.slideHTML({ id: "", label: g.name, place: g.address, caution_gust_mph: WIND.awning, stop_gust_mph: WIND.strong }, fcs[0])
-        .replace(/^<a class="wx-slide" href="[^"]*">/, '<div class="wx-slide">' + windAlertHTML(fcs[0])).replace(/<\/a>$/, "</div>")
+      var L = levels(g);
+      b.innerHTML = FGWeather.slideHTML({ id: "", label: g.name, place: g.address, caution_gust_mph: L.awning, stop_gust_mph: L.strong }, fcs[0])
+        .replace(/^<a class="wx-slide" href="[^"]*">/, '<div class="wx-slide">' + windAlertHTML(fcs[0], L)).replace(/<\/a>$/, "</div>")
         .replace(/<div class="wx-status[^"]*">[^<]*<\/div>/, "");
       if (fcs[0] && fcs[0].fetchedAt) f.textContent = "Met Office forecast, updated " + FGWeather.hhmm(fcs[0].fetchedAt);
     } catch (e) { if (v === S.venue) b.innerHTML = '<p class="wx-issue">Weather is unavailable right now.</p>'; }
@@ -1386,6 +1420,134 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
       f.textContent = last ? "Last count " + (m < 1 ? "just now" : m < 60 ? m + " min ago" : "at " + hm(last)) : "No counts yet";
     } catch (e) { if (!quiet && v === S.venue) b.innerHTML = '<p class="wx-issue">The live count is unavailable right now.</p>'; }
   }
+  /* ---------- Weather tab: the venue's full forecast, wind chart, outlook, and for pubs the awning rating and warnings sent ---------- */
+  var W = window.FGWeather;
+  function gustOf(h) { return W.mph(h.gust != null ? h.gust : h.maxGust); }
+  function wtChart(hours, L) {
+    if (!hours.length) return "";
+    var gusts = hours.map(function (h) { return gustOf(h) || 0; }), winds = hours.map(function (h) { return W.mph(h.wind) || 0; });
+    var top = Math.ceil((Math.max.apply(null, gusts.concat([L.strong, 20])) + 5) / 10) * 10;
+    var Wd = 640, H = 230, Lm = 30, B = 24, T = 8, cw = (Wd - Lm) / hours.length;
+    var y = function (v) { return T + (H - T - B) * (1 - v / top); };
+    var out = '<svg viewBox="0 0 ' + Wd + ' ' + H + '" role="img" aria-label="Wind and gusts for the next ' + hours.length + ' hours, in miles per hour">';
+    for (var v = 0; v <= top; v += top > 60 ? 20 : 10) out += '<line x1="' + Lm + '" x2="' + Wd + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="var(--line)" stroke-width="1"/><text x="' + (Lm - 6) + '" y="' + (y(v) + 4) + '" text-anchor="end">' + v + '</text>';
+    hours.forEach(function (h, i) {
+      var x = Lm + i * cw + 1, w = Math.max(cw - 2, 1);
+      out += '<rect x="' + x + '" y="' + y(gusts[i]) + '" width="' + w + '" height="' + (y(0) - y(gusts[i])) + '" fill="var(--muted)" opacity=".45"><title>' + W.when(h.t) + ': gusts ' + gusts[i] + ' mph</title></rect>';
+      out += '<rect x="' + x + '" y="' + y(winds[i]) + '" width="' + w + '" height="' + (y(0) - y(winds[i])) + '" fill="var(--ink)"/>';
+      var hr = Number(W.hhmm(h.t).slice(0, 2));
+      if (hr % 6 === 0) out += '<text x="' + (x + w / 2) + '" y="' + (H - 6) + '" text-anchor="middle">' + (hr === 0 ? W.dayLabel(h.t).replace("Tomorrow", "Tmrw") : W.hhmm(h.t)) + '</text>';
+    });
+    out += '<line x1="' + Lm + '" x2="' + Wd + '" y1="' + y(L.awning) + '" y2="' + y(L.awning) + '" stroke="#c27c00" stroke-width="2.5" stroke-dasharray="7 5"/>';
+    if (L.strong > L.awning) out += '<line x1="' + Lm + '" x2="' + Wd + '" y1="' + y(L.strong) + '" y2="' + y(L.strong) + '" stroke="var(--err)" stroke-width="2.5"/>';
+    return '<div class="wt-chart">' + out + '</svg></div><ul class="wt-key"><li><i class="k-wind"></i>Average wind</li><li><i class="k-gust"></i>Gusts</li>' +
+      '<li><i class="k-aw"></i>Awning in: ' + L.awning + ' mph' + (L.rated ? " (your awning)" : "") + '</li>' + (L.strong > L.awning ? '<li><i class="k-st"></i>Strong: ' + L.strong + ' mph</li>' : '') + '</ul>';
+  }
+  function wtDays(fc, L) {
+    var ld = function (t) { return new Date(t).toLocaleDateString("en-GB", { timeZone: "Europe/London" }); };
+    var rows = [];
+    for (var k = 0; k < 7; k++) {
+      var day = new Date(Date.now() + k * 86400000), key = ld(day);
+      var dd = (fc.daily || []).find(function (x) { return ld(x.d) === key && (x.max != null || x.gust != null); });
+      var hs = (fc.hours || []).filter(function (h) { return ld(h.t) === key && Date.parse(h.t) >= Date.now() - 1800000; });
+      var hg = hs.map(gustOf).filter(function (x) { return x != null; });
+      var r = { label: k === 0 ? "Today" : k === 1 ? "Tomorrow" : day.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short", timeZone: "Europe/London" }) };
+      if (dd) { r.max = dd.max; r.min = dd.min; r.code = dd.code; r.pop = dd.pop; r.dir = dd.dir; r.gust = W.mph(dd.gust); }
+      else if (hs.length) {
+        var tt = hs.map(function (h) { return h.temp; }).filter(function (x) { return x != null; }), pp = hs.map(function (h) { return h.pop; }).filter(function (x) { return x != null; });
+        var mid = hs[Math.floor(hs.length / 2)];
+        r.max = tt.length ? Math.max.apply(null, tt) : null; r.min = tt.length ? Math.min.apply(null, tt) : null; r.code = mid.code; r.dir = mid.dir; r.pop = pp.length ? Math.max.apply(null, pp) : null;
+      } else continue;
+      if (hg.length) r.gust = Math.max(r.gust || 0, Math.max.apply(null, hg));
+      rows.push(r);
+    }
+    if (!rows.length) return "";
+    return '<div class="tbl-wrap"><table class="dc-table"><thead><tr><th>Day</th><th style="text-align:left">Weather</th><th>High / low</th><th>Peak gust</th><th>Rain chance</th></tr></thead><tbody>' + rows.map(function (r) {
+      var cls = r.gust != null && r.gust >= L.strong ? "hot" : r.gust != null && r.gust >= L.awning ? "warm" : "";
+      return '<tr class="' + cls + '"><td><b>' + esc(r.label) + '</b></td><td style="text-align:left">' + esc(W.CODES[r.code] || "–") + '</td><td>' + (r.max != null ? Math.round(r.max) + "°" : "–") + ' / ' + (r.min != null ? Math.round(r.min) + "°" : "–") +
+        '</td><td>' + (r.dir != null ? W.arrow(r.dir, 14) : "") + '<b>' + (r.gust != null ? r.gust + " mph" : "–") + '</b></td><td>' + (r.pop != null ? Math.round(r.pop) + "%" : "–") + '</td></tr>';
+    }).join("") + '</tbody></table></div>';
+  }
+  function wtHours(hours, L) {
+    var out = '<div class="tbl-wrap"><table class="dc-table"><thead><tr><th>Time</th><th style="text-align:left">Weather</th><th>Temp</th><th>Wind</th><th>Gusts</th><th>Rain</th></tr></thead><tbody>', day = null;
+    hours.forEach(function (h) {
+      var d = W.dayLabel(h.t), g = gustOf(h);
+      if (d !== day) { out += '<tr><td colspan="6" style="text-align:left;padding-top:14px"><b>' + esc(d) + '</b></td></tr>'; day = d; }
+      out += '<tr class="' + (g != null && g >= L.strong ? "hot" : g != null && g >= L.awning ? "warm" : "") + '"><td>' + W.hhmm(h.t) + '</td><td style="text-align:left">' + esc(W.CODES[h.code] || "") + '</td><td>' + (h.temp != null ? Math.round(h.temp) + "°" : "–") +
+        '</td><td style="white-space:nowrap">' + W.arrow(h.dir, 14) + (W.mph(h.wind) != null ? W.mph(h.wind) : "–") + ' ' + W.compass(h.dir) + '</td><td><b>' + (g != null ? g : "–") + '</b></td><td>' + (h.pop != null ? h.pop + "%" : "–") + '</td></tr>';
+    });
+    return out + '</tbody></table></div>';
+  }
+  function awningHTML(g) {
+    var cur = g.awning_mph
+      ? '<p class="awn-cur">Your awning is rated to <b>' + g.awning_mph + ' mph</b>. Wind warnings and the chart use this.' + (g.awning_set_by ? ' <span class="hint" style="display:block;margin-top:4px">Set by ' + esc(g.awning_set_by) + (g.awning_set_at ? ', ' + dayShort(g.awning_set_at) : '') + '.</span>' : '') + '</p>'
+      : '<p class="awn-cur">No rating set, so we use <b>' + WIND.awning + ' mph</b>, the usual limit for a Class 2 retractable awning.</p>';
+    return '<div class="panel"><h3>Your awning</h3>' + cur +
+      '<p class="hint" style="margin:0 0 14px">Find the wind rating on the awning’s label or in its manual. It’s often given as a wind class under BS EN 13561: Class 1 is about 17 mph, Class 2 about 24 mph and Class 3 about 30 mph. If you’re not sure, leave it blank.</p>' +
+      '<div class="awn-row"><label class="f">Wind rating (mph)<input type="number" id="awn-mph" min="10" max="50" step="1" inputmode="numeric" value="' + (g.awning_mph || "") + '" placeholder="' + WIND.awning + '"></label>' +
+      '<button class="btn" type="button" id="awn-save">Save</button>' + (g.awning_mph ? '<button class="btn ghost" type="button" id="awn-clear">Clear</button>' : '') + '</div>' +
+      '<div class="awn-chips" role="group" aria-label="Fill in from the wind class"><button type="button" class="chip" data-awn="17">Class 1 · 17 mph</button><button type="button" class="chip" data-awn="24">Class 2 · 24 mph</button><button type="button" class="chip" data-awn="30">Class 3 · 30 mph</button></div></div>';
+  }
+  function historyHTML(list) {
+    var rows = (list || []).map(function (a) {
+      return '<tr><td>' + esc(new Date(a.for_date + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })) + '</td><td style="text-align:left"><span class="pill ' + (a.level === "strong" ? "bad" : "warn") + '">' + (a.level === "strong" ? "Strong gusts" : "Awning in") + '</span></td><td>' + (a.peak_mph ? a.peak_mph + " mph" : "–") + '</td><td>' + (a.sent_at ? hm(a.sent_at) + ", " + new Date(a.sent_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "–") + '</td></tr>';
+    }).join("");
+    return '<div class="panel"><h3>Wind warnings sent</h3>' + (rows
+      ? '<div class="tbl-wrap"><table class="dc-table"><thead><tr><th>For</th><th style="text-align:left">Warning</th><th>Peak gust</th><th>Emailed</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+      : '<p class="hint">No wind warnings in the last 60 days.</p>') +
+      '<p class="hint" style="margin-top:12px">We check the Met Office forecast at 7am and 3pm and email everyone with portal access to this venue when gusts are forecast to reach your awning’s limit in the next 36 hours.</p></div>';
+  }
+  async function loadWeather() {
+    var v = S.venue, el = $("wt-body"), at = $("wt-at");
+    el.innerHTML = '<p class="hint">Loading weather…</p>'; at.textContent = "";
+    try {
+      var g = TL.geo[v] || (TL.geo[v] = await api({ action: "venue_geo", venue_id: v }));
+      if (v !== S.venue || S.tab !== "weather") return;
+      if (!g || g.lat == null || g.lng == null) { el.innerHTML = '<div class="panel"><p style="margin:0">This venue doesn’t have a map location yet, so there’s no forecast. Fort Green can add it to the venue.</p></div>'; return; }
+      var pub = g.venue_type === "pub", L = levels(g);
+      var res = await Promise.all([W.forecasts(sb, [{ lat: g.lat, lon: g.lng }], { daily: true }), pub ? api({ action: "wind_history", venue_id: v }).catch(function () { return { alerts: [] }; }) : null]);
+      if (v !== S.venue || S.tab !== "weather") return;
+      var fc = res[0][0], issue = W.problem(fc), html = "";
+      if (issue) html = '<div class="panel"><p style="margin:0">' + esc(issue) + '</p></div>';
+      else {
+        var s = W.summarise(fc, null), hours = (fc.hours || []).filter(function (h) { return Date.parse(h.t) >= Date.now() - 1800000; }).slice(0, 48);
+        var alert = windAlertHTML(fc, L);
+        html += alert ? alert : '<p class="wx-alert calm" role="status">No gusts at the awning limit (' + L.awning + ' mph) in the next 36 hours</p>';
+        html += '<div class="panel"><h3>Right now</h3><div class="wt-now"><b>' + (s.temp != null ? s.temp + "°C" : "–") + '</b><span>' + esc(s.text) + (s.feels != null && s.feels !== s.temp ? ", feels like " + s.feels + "°" : "") + '</span></div>' +
+          '<div class="dc-tiles"><div class="dc-tile"><b>' + (s.wind != null ? s.wind : "–") + '</b><span>' + W.arrow(s.dir, 13) + ' mph wind from the ' + esc(W.compass(s.dir)) + '</span></div>' +
+          '<div class="dc-tile"><b>' + (s.gust != null ? s.gust : "–") + '</b><span>mph gusts now</span></div>' +
+          '<div class="dc-tile"><b>' + (s.peak24 ? s.peak24.mph : "–") + '</b><span>mph peak gust, next 24 h' + (s.peak24 ? " (" + esc(W.when(s.peak24.t)) + ")" : "") + '</span></div>' +
+          '<div class="dc-tile"><b>' + s.pop12 + '%</b><span>highest rain chance, next 12 h</span></div></div></div>';
+        html += '<div class="panel"><h3>Wind, next 48 hours</h3>' + wtChart(hours, L) + '</div>';
+        html += '<div class="panel"><h3>Next 7 days</h3>' + wtDays(fc, L) + '<details style="margin-top:18px"><summary>Hour by hour, next 48 hours</summary>' + wtHours(hours, L) + '</details></div>';
+        var where = fc.name ? "Met Office forecast for " + fc.name + (fc.distance != null ? " (" + (fc.distance / 1000).toFixed(1) + " km from the venue)" : "") : "Met Office forecast";
+        at.textContent = where + (fc.fetchedAt ? ", updated " + W.when(fc.fetchedAt) : "");
+      }
+      if (pub) html += awningHTML(g) + historyHTML(res[1] && res[1].alerts);
+      else html += '<p class="hint">Wind warning emails and awning settings are for venues set up as pubs or bars. Ask Fort Green if you’d like them for this venue.</p>';
+      el.innerHTML = html;
+      if (pub) bindAwning(v, g);
+    } catch (e) { if (v === S.venue) el.innerHTML = '<div class="panel"><p style="margin:0">Weather is unavailable right now.</p></div>'; }
+  }
+  function bindAwning(v, g) {
+    var inp = $("awn-mph");
+    document.querySelectorAll("[data-awn]").forEach(function (b) { b.onclick = function () { inp.value = b.dataset.awn; inp.focus(); }; });
+    async function save(val, btn) {
+      if (blocked()) return;
+      if (val !== null && !(Number.isInteger(val) && val >= 10 && val <= 50)) { msg("fail", "Enter a whole number of miles per hour between 10 and 50, or leave it blank."); return; }
+      var label = btn.textContent; busy(btn, true, "Saving…");
+      try {
+        await api({ action: "set_awning", venue_id: v, awning_mph: val });
+        g.awning_mph = val; g.awning_set_by = val === null ? null : S.email; g.awning_set_at = val === null ? null : new Date().toISOString();
+        msg("ok", val === null ? "Awning rating cleared. Warnings use " + WIND.awning + " mph." : "Saved. Wind warnings for this venue now use " + val + " mph.");
+        loadWeather(); loadTileWeather(v);
+      } catch (e) { msg("fail", e.message); busy(btn, false, label); }
+    }
+    $("awn-save").onclick = function () { var t = inp.value.trim(); save(t === "" ? null : Number(t), this); };
+    inp.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); $("awn-save").click(); } };
+    if ($("awn-clear")) $("awn-clear").onclick = function () { save(null, this); };
+  }
+
   // Open a tab from a tile and bring the tabs into view.
   function goTab(t) { setTab(t); setHash(); document.querySelector(".tabs").scrollIntoView({ behavior: "smooth", block: "start" }); }
   document.querySelectorAll("[data-goto]").forEach(function (b) { b.onclick = function () { goTab(b.dataset.goto); }; });

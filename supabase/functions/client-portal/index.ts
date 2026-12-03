@@ -167,8 +167,33 @@ Deno.serve(async (req) => {
 
     if (p.action === "venue_geo") {
       // Portal weather tile: the venue's name, address and map pin from Staff Check-In.
+      // Also the venue type (pubs get wind warnings) and the awning wind rating the client set, if any.
       if (!(await canVenue(p.venue_id))) return json({ error: "Not allowed" }, 403);
-      return json(await checkin("portal_venue_geo", { p_key: key, p_venue: p.venue_id }));
+      const g = await checkin("portal_venue_geo", { p_key: key, p_venue: p.venue_id });
+      const { data: v } = await admin.from("cp_venues").select("awning_mph,awning_set_by,awning_set_at").eq("venue_id", p.venue_id).maybeSingle();
+      return json(g ? { ...g, awning_mph: v?.awning_mph ?? null, awning_set_by: v?.awning_set_by ?? null, awning_set_at: v?.awning_set_at ?? null } : g);
+    }
+
+    if (p.action === "wind_history") {
+      // Portal Weather tab: wind warning emails sent for this venue in the last 60 days.
+      if (!(await canVenue(p.venue_id))) return json({ error: "Not allowed" }, 403);
+      const since = new Date(Date.now() - 60 * DAY).toISOString().slice(0, 10);
+      const { data, error } = await admin.from("wind_alerts").select("for_date,level,peak_mph,sent_at")
+        .eq("venue_id", p.venue_id).gte("for_date", since).order("for_date", { ascending: false }).limit(30);
+      if (error) throw error;
+      return json({ alerts: data ?? [] });
+    }
+
+    if (p.action === "set_awning") {
+      // Anyone with access to the venue can set its awning's wind rating (10 to 50 mph), or clear it with null.
+      if (!(await canVenue(p.venue_id))) return json({ error: "Not allowed" }, 403);
+      const r = p.awning_mph === null || p.awning_mph === "" ? null : Number(p.awning_mph);
+      if (r !== null && (!Number.isInteger(r) || r < 10 || r > 50)) return json({ error: "Enter a whole number of miles per hour between 10 and 50, or leave it blank." }, 400);
+      const { data, error } = await admin.from("cp_venues").update({ awning_mph: r, awning_set_by: r === null ? null : email, awning_set_at: r === null ? null : new Date().toISOString() })
+        .eq("venue_id", p.venue_id).select("venue_id");
+      if (error) throw error;
+      if (!data?.length) return json({ error: "This venue isn’t set up in the portal yet." }, 404);
+      return json({ ok: true, awning_mph: r });
     }
 
     if (p.action === "set_capacity") {

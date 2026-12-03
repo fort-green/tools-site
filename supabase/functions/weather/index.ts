@@ -144,21 +144,26 @@ async function windAlerts(req: Request, url: string, secret: string) {
   const key = Deno.env.get("METOFFICE_API_KEY");
   const ids = venues.map((v: any) => v.id);
   const { data: acc } = await admin.from("cp_venue_access").select("venue_id,email").in("venue_id", ids);
+  // A venue's own awning rating (set by its clients in the portal) replaces the default awning level.
+  const { data: ratings } = await admin.from("cp_venues").select("venue_id,awning_mph").in("venue_id", ids).not("awning_mph", "is", null);
+  const ratingOf = new Map((ratings ?? []).map((r: any) => [r.venue_id, r.awning_mph as number]));
   const { data: sent } = await admin.from("wind_alerts").select("venue_id,for_date,level").in("venue_id", ids).gte("for_date", ldate(Date.now()));
   const done = new Map((sent ?? []).map((r: any) => [r.venue_id + "|" + r.for_date, r.level]));
   const now = Date.now(), until = now + 36 * 3600000, alerts: any[] = [];
 
   for (const v of venues) {
+    const rated = ratingOf.get(v.id) ?? null;
+    const awning = rated ?? AWNING_MPH, strong = Math.max(STRONG_MPH, awning);
     const fc: any = await hourlyFor(admin, key, grid(v.lat), grid(v.lng));
     if (!fc?.hours?.length) continue;
     const hrs = fc.hours.filter((h: any) => { const t = Date.parse(h.t); return t >= now - 1800000 && t <= until; })
       .map((h: any) => ({ t: h.t, mph: Math.round(((h.gust ?? h.maxGust) ?? 0) * MPH), wind: Math.round((h.wind ?? 0) * MPH), dir: h.dir }));
     const byDay = new Map<string, any[]>();
-    for (const h of hrs) if (h.mph >= AWNING_MPH) byDay.set(ldate(h.t), [...(byDay.get(ldate(h.t)) ?? []), h]);
+    for (const h of hrs) if (h.mph >= awning) byDay.set(ldate(h.t), [...(byDay.get(ldate(h.t)) ?? []), h]);
     const days: any[] = [];
     for (const [date, hs] of byDay) {
       const peak = hs.reduce((a, b) => (b.mph > a.mph ? b : a));
-      const level = peak.mph >= STRONG_MPH ? "strong" : "awning";
+      const level = peak.mph >= strong ? "strong" : "awning";
       const prev = done.get(v.id + "|" + date);
       if (prev === "strong" || prev === level) continue; // already warned at this level or worse
       days.push({ date, level, peak_mph: peak.mph, peak_at: peak.t, from: hs[0].t, to: hs[hs.length - 1].t, hours: hs.length });
@@ -166,7 +171,7 @@ async function windAlerts(req: Request, url: string, secret: string) {
     if (!days.length) continue;
     alerts.push({
       venue_id: v.id, venue: v.name, address: v.address, recipients: (acc ?? []).filter((a: any) => a.venue_id === v.id).map((a: any) => a.email),
-      level: days.some((d) => d.level === "strong") ? "strong" : "awning", days, awning_mph: AWNING_MPH, strong_mph: STRONG_MPH, forecast_at: fc.fetchedAt,
+      level: days.some((d) => d.level === "strong") ? "strong" : "awning", days, awning_mph: awning, strong_mph: strong, rated: rated !== null, forecast_at: fc.fetchedAt,
     });
   }
   return json({ alerts, checked: venues.length });
