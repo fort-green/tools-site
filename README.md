@@ -165,3 +165,7 @@ Every tool's Save as PDF builds a separate A4 portrait document with `FGReport` 
 ## Email inbox
 
 All Fort Green alerts from the tools (sign-ups, client portal, quote requests, Martyn's Law review requests, Talent Match accepted/declined/no answer, Xero drafts) go to **tools@fortgreen.co.uk**, and every email sent to clients, visitors and artists has tools@ as its reply-to. Emails are still sent through the n8n Gmail credential "Gmail account" until a credential for tools@ is connected. Sign-in codes come from access@fortgreen.co.uk through Resend and are separate.
+
+## WhatsApp
+
+Every notification email also goes out on WhatsApp to people who gave a mobile and opted in (dry run until Meta is set up). Each n8n notification workflow has a "WhatsApp copy" node that calls `wa_notify` in FORT GREEN PROJECT1. Setup, templates and switch-on steps: `WHATSAPP.md`. SQL: `supabase/whatsapp.sql`.
