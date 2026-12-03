@@ -185,3 +185,8 @@ select vault.create_secret(encode(extensions.gen_random_bytes(24), 'hex'), 'wa_n
 -- Keep the log to 180 days.
 select cron.unschedule('wa-log-purge') where exists (select 1 from cron.job where jobname = 'wa-log-purge');
 select cron.schedule('wa-log-purge', '20 3 * * *', $c$delete from wa_private.log where created_at < now() - interval '180 days'$c$);
+
+-- People save their own WhatsApp opt-in from the profile form ("About you" / "Mobile & WhatsApp").
+-- whatsapp_ok_at is set by the profile_phone trigger, so only the tick box itself is writable.
+-- Applied as migration "hub_profiles_whatsapp_ok_grant".
+grant insert (whatsapp_ok), update (whatsapp_ok) on public.hub_profiles to authenticated;
