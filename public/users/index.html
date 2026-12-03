@@ -239,7 +239,7 @@ footer{border-top:1px solid var(--ink);margin-top:80px;padding:28px 0 40px;font-
     $("list").innerHTML = rows.map(function (u) {
       var p = prof(u), tags = [u.is_staff ? "Staff" : "Client"];
       if (toReview(u)) tags.unshift(p ? "New" : "No profile yet");
-      var who = p ? '<div class="who-line">' + esc(p.full_name) + " <span>· " + esc(p.company) + " · " + esc(p.role) + (p.phone ? " · " + esc(p.phone) : "") + "</span></div>" : "";
+      var who = p ? '<div class="who-line">' + esc(p.full_name) + " <span>· " + esc(p.company) + " · " + esc(p.role) + (p.phone ? " · " + esc(p.phone) + (p.whatsapp_ok ? " (WhatsApp)" : "") : "") + "</span></div>" : "";
       var extra = (p && p.plans ? '<div class="plans">Planning: ' + esc(p.plans) + "</div>" : "") +
         (p && p.reviewed_at ? '<div class="rev">Reviewed ' + esc(day(p.reviewed_at)) + " by " + esc((p.reviewed_by || "").split("@")[0]) + (p.review_note ? ": " + esc(p.review_note) : "") +
           ' <button class="linkbtn" type="button" data-act="review" data-id="' + esc(u.user_id) + '">Edit</button></div>'

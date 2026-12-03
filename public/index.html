@@ -106,7 +106,7 @@ form h2{margin:0;font-size:32px}
 label.f{display:flex;flex-direction:column;gap:8px;font-weight:600;font-size:15px}
 select.pf,textarea.pf,input[type=tel]{width:100%;min-height:52px;padding:10px 14px;border:1.5px solid var(--line);border-radius:0;background:var(--surface);color:var(--ink);font:500 18px Manrope,Arial,sans-serif}
 textarea.pf{min-height:96px;resize:vertical}
-#form-profile{display:flex;flex-direction:column;gap:16px}
+#form-profile{display:flex;flex-direction:column;gap:16px}#pf-client{display:flex;flex-direction:column;gap:16px}#pf-client[hidden]{display:none}
 input[type=email],input[type=text]{width:100%;min-height:52px;padding:10px 14px;border:1.5px solid var(--line);border-radius:0;background:var(--surface);color:var(--ink);font:500 18px Manrope,Arial,sans-serif}
 input:focus{border-color:var(--ink);outline:none}
 input.code{font-size:28px;letter-spacing:.3em;font-variant-numeric:tabular-nums}
@@ -127,7 +127,7 @@ input.code{font-size:28px;letter-spacing:.3em;font-variant-numeric:tabular-nums}
   <div class="wrap">
     <a class="display brand" href="https://www.fortgreen.co.uk/">Fort Green</a>
     <div class="who" id="who" hidden>
-      <span>Signed in as <strong id="who-email"></strong></span>
+      <span>Signed in as <strong id="who-email"></strong> · <button class="linkbtn" type="button" id="pf-edit" style="display:inline;padding:0;min-height:0">Mobile &amp; WhatsApp</button></span>
       <a class="btn ghost" href="/results/">My Results</a>
       <button class="btn ghost" type="button" id="tour-btn" hidden>Show me around</button>
       <button class="btn ghost" type="button" id="signout">Sign out</button>
@@ -179,6 +179,9 @@ input.code{font-size:28px;letter-spacing:.3em;font-variant-numeric:tabular-nums}
       <h2 class="display">About you</h2>
       <p class="hint">Signed in as <strong id="pf-email"></strong></p>
       <label class="f">Your name <input type="text" id="pf-name" autocomplete="name" maxlength="120" required></label>
+      <label class="f">Mobile number <input type="tel" id="pf-phone" autocomplete="tel" inputmode="tel" maxlength="40" placeholder="07700 900123" required></label>
+      <label class="check"><input type="checkbox" id="pf-wa"><span>Send me notifications on WhatsApp (bookings, reports, alerts) as well as email. You can turn this off any time.</span></label>
+      <div id="pf-client">
       <label class="f">Company or venue <input type="text" id="pf-company" autocomplete="organization" maxlength="160" required></label>
       <label class="f">Your role
         <select class="pf" id="pf-role" required>
@@ -186,8 +189,8 @@ input.code{font-size:28px;letter-spacing:.3em;font-variant-numeric:tabular-nums}
           <option>Venue manager or owner</option><option>Promoter</option><option>Event organiser</option><option>Production or crew</option>
           <option>Council or Safety Advisory Group</option><option>Security company</option><option>Other</option>
         </select></label>
-      <label class="f">Phone (optional) <input type="tel" id="pf-phone" autocomplete="tel" maxlength="40"></label>
       <label class="f">What are you planning? (optional) <textarea class="pf" id="pf-plans" maxlength="1000" placeholder="e.g. A 2,000-capacity summer festival in June"></textarea></label>
+      </div>
       <p class="err" id="pf-err" role="alert" hidden></p>
       <button class="btn" type="submit" id="pf-go">Continue to the tools</button>
       <button class="linkbtn" type="button" id="pf-out">Not you? Sign out</button>
@@ -401,12 +404,20 @@ input.code{font-size:28px;letter-spacing:.3em;font-variant-numeric:tabular-nums}
     return n && n.charAt(0) === "/" && n.charAt(1) !== "/" ? n : null;
   }
   // Everyone outside Fort Green fills in a short profile once, before the tools. The team is emailed and reviews it on the Users page.
+  // Everyone (Fort Green staff too) needs a profile with a mobile number, used for WhatsApp notifications.
+  var profile = null;
+  function validMobile(v) {
+    var d = String(v || "").replace(/[\s\-().]/g, "").replace(/^(\+|00)?440/, "+44");
+    return /^\+[1-9]\d{7,14}$/.test(d) || /^00[1-9]\d{7,14}$/.test(d) || /^0[1-9]\d{8,9}$/.test(d) || /^44[1-9]\d{8,9}$/.test(d);
+  }
   async function needsProfile(email) {
-    if (!sb || !email || isStaff(email)) return false;
+    if (!sb || !email) return false;
     var s = await sb.auth.getSession(), id = s.data && s.data.session && s.data.session.user.id;
     if (!id) return false;
-    var r = await sb.from("hub_profiles").select("user_id").eq("user_id", id).maybeSingle();
-    return !r.error && !r.data;
+    var r = await sb.from("hub_profiles").select("user_id,full_name,company,role,phone,plans,whatsapp_ok").eq("user_id", id).maybeSingle();
+    if (r.error) return false;
+    profile = r.data || null;
+    return !profile || !validMobile(profile.phone);
   }
   async function showHub(email) {
     if (await needsProfile(email)) { showProfile(email); return; }
@@ -439,7 +450,14 @@ input.code{font-size:28px;letter-spacing:.3em;font-variant-numeric:tabular-nums}
   }
   function showProfile(email) {
     $("view-login").hidden = true; $("view-hub").hidden = true; $("view-profile").hidden = false;
-    $("who").hidden = true; $("pf-email").textContent = email; $("pf-name").focus();
+    $("who").hidden = true; $("pf-email").textContent = email;
+    $("pf-client").hidden = isStaff(email);  // staff only need name and mobile
+    var p = profile || {};
+    $("pf-name").value = p.full_name || ""; $("pf-phone").value = p.phone || "";
+    $("pf-company").value = p.company && p.company !== "Fort Green" ? p.company : ""; $("pf-role").value = p.role && p.role !== "Fort Green staff" ? p.role : "";
+    $("pf-plans").value = p.plans || ""; $("pf-wa").checked = !!p.whatsapp_ok;
+    $("pf-go").textContent = profile ? "Save" : "Continue to the tools";
+    (p.full_name ? $("pf-phone") : $("pf-name")).focus();
   }
   function isBanned(e) { return e && /banned/i.test(e.message || ""); }
   function showLogin(step) {
@@ -498,19 +516,25 @@ input.code{font-size:28px;letter-spacing:.3em;font-variant-numeric:tabular-nums}
 
   $("form-profile").addEventListener("submit", async function (e) {
     e.preventDefault(); err("pf-err");
-    var name = $("pf-name").value.trim(), company = $("pf-company").value.trim(), role = $("pf-role").value;
-    if (name.length < 2) { err("pf-err", "Enter your name."); $("pf-name").focus(); return; }
-    if (company.length < 2) { err("pf-err", "Enter your company or venue."); $("pf-company").focus(); return; }
-    if (!role) { err("pf-err", "Choose your role."); $("pf-role").focus(); return; }
     var s = await sb.auth.getSession(), user = s.data && s.data.session && s.data.session.user;
     if (!user) { showLogin("email"); return; }
+    var staff = isStaff(user.email);
+    var name = $("pf-name").value.trim(), phone = $("pf-phone").value.trim();
+    var company = staff ? "Fort Green" : $("pf-company").value.trim(), role = staff ? "Fort Green staff" : $("pf-role").value;
+    if (name.length < 2) { err("pf-err", "Enter your name."); $("pf-name").focus(); return; }
+    if (!validMobile(phone)) { err("pf-err", "Enter your mobile number, like 07700 900123 or +44 7700 900123."); $("pf-phone").focus(); return; }
+    if (company.length < 2) { err("pf-err", "Enter your company or venue."); $("pf-company").focus(); return; }
+    if (!role) { err("pf-err", "Choose your role."); $("pf-role").focus(); return; }
     busy($("pf-go"), true, "Saving…");
-    var r = await sb.from("hub_profiles").insert({ user_id: user.id, email: (user.email || "").toLowerCase(), full_name: name, company: company, role: role,
-      phone: $("pf-phone").value.trim(), plans: $("pf-plans").value.trim() });
-    busy($("pf-go"), false, "Continue to the tools");
+    var row = { full_name: name, company: company, role: role, phone: phone, plans: $("pf-plans").value.trim(), whatsapp_ok: $("pf-wa").checked };
+    var r = profile ? await sb.from("hub_profiles").update(row).eq("user_id", user.id)
+                    : await sb.from("hub_profiles").insert(Object.assign({ user_id: user.id, email: (user.email || "").toLowerCase() }, row));
+    busy($("pf-go"), false, profile ? "Save" : "Continue to the tools");
     if (r.error && !/duplicate/i.test(r.error.message)) { err("pf-err", "We couldn’t save that: " + r.error.message); return; }
+    profile = Object.assign({}, profile || {}, row);
     showHub(user.email);
   });
+  $("pf-edit").addEventListener("click", async function () { await needsProfile(lastEmail); showProfile(lastEmail); });
   $("pf-out").addEventListener("click", async function () { await sb.auth.signOut(); signedIn = false; showLogin("email"); });
 
   $("resend").addEventListener("click", async function () {
