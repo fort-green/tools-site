@@ -20,8 +20,7 @@ from wa_private.log order by created_at desc limit 50;
 ## Meta setup (about 30 min, then waiting for approval)
 
 1. developers.facebook.com > My Apps > Create app > **Business**, linked to the Fort Green business portfolio. Add the **WhatsApp** product.
-2. **Sending number: +44 7399 232855** (the 24/7 line). It's on the WhatsApp Business app, so connect it with Meta's **coexistence** option: the app keeps working for 1:1 chats and the API sends the notifications on the same number. Choose "Connect your existing WhatsApp Business app" in Embedded Signup (often done through a WhatsApp partner such as 360dialog), and update the Business app first. Don't delete the number from the app first; that would make it API-only. Complete **Business verification**.
-   If you go through a partner, its API address replaces graph.facebook.com in `wa_private.send` (and Staff Check-In's `send_whatsapp_reminders`).
+2. **Sending number: 020 8050 8509** (+44 20 8050 8509, a landline). Add it under WhatsApp > Phone numbers > Add phone number and choose **voice call** to verify: someone has to answer that line and note the 6-digit code (no phone menu or voicemail in the way). The number must not already be on WhatsApp or the WhatsApp Business app. Complete **Business verification**. The 24/7 line +44 7399 232855 stays as it is on the Business app for 1:1 chats.
 3. Copy the **Phone number ID** (WhatsApp > API Setup).
 4. Permanent token: business.facebook.com > Settings > Users > **System users** > Add (Admin) > assign the app > **Generate token** with `whatsapp_business_messaging` and `whatsapp_business_management`.
 5. Create the templates below in WhatsApp Manager > Message templates: Category **Utility**, Language **English (UK)**. Plus the four Staff Check-In templates in its `WHATSAPP-SETUP.md`.
