@@ -73,6 +73,10 @@ input:focus,select:focus,textarea:focus{border-color:var(--ink);outline:none}
 .dc-key{display:inline-block;width:12px;height:10px;vertical-align:middle} .dc-key.bar{background:var(--ink);opacity:.28} .dc-key.line{height:3px;background:var(--ok)}
 .dc-table{width:100%;border-collapse:collapse;font-size:15px} .dc-table th,.dc-table td{padding:8px 4px;border-bottom:1px solid var(--line);text-align:right}
 .dc-table th:first-child,.dc-table td:first-child{text-align:left} .dc-table th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+/* night reports */
+.nr-q{display:grid;grid-template-columns:1fr auto;gap:4px 16px;padding:10px 0;border-bottom:1px solid var(--line);font-size:15px}
+.nr-q .a{font-weight:700} .nr-q .a.yes{color:var(--err)} .nr-q .d{grid-column:1/-1;color:var(--muted);font-size:14px}
+.nr-notes{margin:14px 0 0;white-space:pre-wrap;font-size:15px}
 /* calendar */
 .calbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:14px}
 .calbar h3{margin:0;font-size:32px}
@@ -277,6 +281,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
       <a href="#guests" data-tab="guests">Guest list</a>
       <a href="#documents" data-tab="documents">Documents</a>
       <a href="#counts" data-tab="counts">Door counts</a>
+      <a href="#reports" data-tab="reports">Night reports</a>
       <a href="#extra" data-tab="extra">Extra staff <span class="count" id="pending-count" hidden></span></a>
       <a href="#invoicing" data-tab="invoicing">Invoicing details</a>
       <a href="#toolkit" data-tab="toolkit">Toolkit</a>
@@ -458,6 +463,20 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
       <div id="dc-list"></div>
     </section>
 
+    <!-- NIGHT REPORTS -->
+    <section id="t-reports" data-panel="reports" hidden>
+      <div class="sechead"><h2 class="display">Night reports</h2></div>
+      <div class="panel">
+        <p style="margin:0 0 16px">The end of night report from our shift leader at each finished shift. Reports appear here once a Fort Green coordinator has checked them.</p>
+        <div class="fields">
+          <label class="f">From <input type="date" id="nr-from"></label>
+          <label class="f">To <input type="date" id="nr-to"></label>
+        </div>
+        <div class="btnrow" style="margin-top:16px"><button class="btn" type="button" id="nr-go">Show</button></div>
+      </div>
+      <div id="nr-list"></div>
+    </section>
+
     <!-- EXTRA STAFF -->
     <section id="t-extra" data-panel="extra" hidden>
       <div class="sechead"><h2 class="display">Extra staff</h2></div>
@@ -611,6 +630,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
     else if (S.tab === "booking") loadBookings();
     else if (S.tab === "documents") loadDocs();
     else if (S.tab === "counts") loadCounts();
+    else if (S.tab === "reports") loadReports();
     else if (S.tab === "extra") loadExtra();
     else if (S.tab === "invoicing") loadBilling();
     else if (S.tab === "access") loadAccess();
@@ -1195,6 +1215,42 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
         groups.map(function (g) { return "<tr><td>" + esc(g.name) + "</td><td>" + g.arrivals + "</td><td>" + (g.expected || "–") + "</td></tr>"; }).join("") + "</tbody></table>" : "") +
       "</div>";
   }
+  /* ---------- night reports (shift leader's end of night report, verified by a coordinator) ---------- */
+  function loadReports() {
+    if (!$("nr-from").value) { var t = new Date(), f = new Date(t.getTime() - 30 * 864e5); $("nr-from").value = ymd(f); $("nr-to").value = ymd(t); }
+    runReports();
+  }
+  async function runReports() {
+    var from = new Date($("nr-from").value + "T00:00:00"), to = new Date($("nr-to").value + "T00:00:00");
+    if (isNaN(+from) || isNaN(+to) || to < from) { msg("fail", "Choose a From date before the To date."); return; }
+    to = new Date(to.getTime() + 864e5);
+    if (+to - +from > 92 * 864e5) { msg("fail", "Choose up to three months at a time."); return; }
+    msg();
+    $("nr-list").innerHTML = '<div class="loading">Loading…</div>';
+    try {
+      var r = await api({ action: "night_reports", venue_id: S.venue, from: from.toISOString(), to: to.toISOString() });
+      var list = r.reports || [];
+      $("nr-list").innerHTML = list.length ? list.map(reportPanel).join("") : '<div class="empty">No checked night reports in these dates.</div>';
+    } catch (e) { $("nr-list").innerHTML = ""; msg("fail", e.message); }
+  }
+  function reportPanel(r) {
+    var st = r.stats || {}, sec = r.kind === "security";
+    var tile = function (big, small) { return '<div class="dc-tile"><b class="display">' + big + '</b><span>' + small + "</span></div>"; };
+    var tiles = sec ? tile(st.arrivals || 0, "People in") + tile(st.peak_inside || 0, "Peak inside") + tile(st.ejections || 0, "Ejections") + tile(st.id_checks || 0, "ID checks") + tile(st.incidents || 0, "Incidents") + tile(st.staff || 0, "Staff")
+      : tile(st.staff || 0, "Staff");
+    var rows = (r.answers || []).map(function (a) {
+      if (a.answer !== undefined && a.answer && a.answer.length > 40) return '<div class="nr-q"><span>' + esc(a.question) + '</span><span></span><span class="d" style="color:var(--ink)">' + esc(a.answer) + "</span></div>";
+      if (a.answer !== undefined) return a.answer ? '<div class="nr-q"><span>' + esc(a.question) + '</span><span class="a">' + esc(a.answer) + "</span></div>" : "";
+      return '<div class="nr-q"><span>' + esc(a.question) + '</span><span class="a' + (a.yes ? " yes" : "") + '">' + (a.yes ? "Yes" : "No") + "</span>" + (a.yes && a.details ? '<span class="d">' + esc(a.details) + "</span>" : "") + "</div>";
+    }).join("");
+    return '<div class="panel dc">' +
+      '<div class="sechead" style="margin-bottom:12px"><div><h3 class="display" style="margin:0;font-size:28px">' + esc(dayLong(r.starts_at)) + '</h3><p class="hint">' + esc(r.title || "Shift") + " · " + esc(hm(r.starts_at)) + "–" + esc(hm(r.ends_at)) +
+        (r.leader ? " · Shift leader " + esc(r.leader) : "") + '</p></div><span class="pill ok">' + (sec ? "Security" : "Production") + "</span></div>" +
+      '<div class="dc-tiles">' + tiles + "</div>" +
+      '<h4 class="dc-h">' + (sec ? "Security report" : "Report") + "</h4>" + rows +
+      (r.notes ? '<h4 class="dc-h">Other notes</h4><p class="nr-notes">' + esc(r.notes) + "</p>" : "") +
+      "</div>";
+  }
   function countChart(slots, capacity) {
     if (!slots.length) return '<p class="hint">No counts.</p>';
     var W = 760, H = 260, L = 60, B = 34, T = 24, n = slots.length, bw = (W - L - 8) / n;
@@ -1216,6 +1272,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
       '<p class="hint" style="font-size:13px;margin-top:6px"><span class="dc-key bar"></span> People in, per 15 min &nbsp; <span class="dc-key line"></span> Inside at the time</p>';
   }
   $("dc-go").addEventListener("click", runCounts);
+  $("nr-go").addEventListener("click", runReports);
   function setN(n) { $("req-n").value = Math.max(1, Math.min(50, n || 1)); }
   $("req-minus").addEventListener("click", function () { setN(+$("req-n").value - 1); });
   $("req-plus").addEventListener("click", function () { setN(+$("req-n").value + 1); });

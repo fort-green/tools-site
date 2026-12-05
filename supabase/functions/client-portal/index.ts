@@ -1,6 +1,6 @@
 // Fort Green client portal: reads shifts from the Staff Check-In project and handles
 // extra-staff requests and guest lists. Signed-in users only; venue access is checked on every call.
-// The one exception is the scheduled shift overview (n8n, shared secret header), handled in shiftReports().
+// The exceptions are the scheduled shift overview and night report emails (n8n, shared secret header), handled in shiftReports().
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const CHECKIN_URL = "https://yereihjkxbbnguvbjpcp.supabase.co";
@@ -44,6 +44,32 @@ async function shiftReports(req: Request, url: string, secret: string) {
       { onConflict: "job_id", ignoreDuplicates: true });
     if (error) throw error;
     return json({ ok: true });
+  }
+  // Night reports from shift leaders (Staff Check-In). Office copy as soon as a leader sends one;
+  // client copy, to the same people who get the shift overview, once a coordinator has verified it.
+  if (p.action === "night_reports_due" || p.action === "night_report_sent") {
+    const { data: key } = await admin.rpc("cp_checkin_key");
+    if (!key) return json({ error: "Portal isn't connected to Staff Check-In." }, 503);
+    if (p.action === "night_report_sent") {
+      if (!isUuid(p.job_id) || (p.which !== "office" && p.which !== "client")) return json({ error: "Bad request" }, 400);
+      await checkin("portal_night_report_mailed", { p_key: key, p_job: p.job_id, p_which: p.which, p_recipients: Number(p.recipients) || 0 });
+      return json({ ok: true });
+    }
+    const q = await checkin("portal_night_report_queue", { p_key: key });
+    const client = q?.client ?? [];
+    const ids = [...new Set(client.map((r: any) => r.venue_id).filter(isUuid))];
+    const byVenue = new Map<string, string[]>();
+    if (ids.length) {
+      const { data: acc, error } = await admin.from("cp_venue_access").select("venue_id,email").in("venue_id", ids);
+      if (error) throw error;
+      const { data: vs } = await admin.from("cp_venues").select("venue_id,active").in("venue_id", ids);
+      const live = new Set((vs ?? []).filter((v) => v.active).map((v) => v.venue_id));
+      for (const a of acc ?? []) if (live.has(a.venue_id)) byVenue.set(a.venue_id, [...(byVenue.get(a.venue_id) ?? []), a.email]);
+    }
+    return json({
+      office: q?.office ?? [],
+      client: client.map((r: any) => ({ ...r, recipients: byVenue.get(r.venue_id) ?? [] })),
+    });
   }
   if (p.action !== "reports_due") return json({ error: "Unknown action" }, 400);
 
@@ -155,6 +181,15 @@ Deno.serve(async (req) => {
       const capOf = new Map((caps ?? []).map((c) => [c.venue_id, c.capacity]));
       for (const s of shifts ?? []) if (capOf.has(s.venue_id)) s.capacity = capOf.get(s.venue_id);
       return json({ staff: isStaff === true, venues: ids.length, shifts, at: new Date().toISOString() });
+    }
+
+    if (p.action === "night_reports") {
+      // Portal Night reports tab: shift leaders' end of night reports, only once a coordinator has verified them.
+      if (!(await canVenue(p.venue_id))) return json({ error: "Not allowed" }, 403);
+      const from = new Date(p.from), to = new Date(p.to);
+      if (isNaN(+from) || isNaN(+to) || to <= from || +to - +from > 93 * DAY) return json({ error: "Bad date range" }, 400);
+      const reports = await checkin("portal_night_reports", { p_key: key, p_venue: p.venue_id, p_from: from.toISOString(), p_to: to.toISOString() });
+      return json({ reports });
     }
 
     if (p.action === "venue_live") {
