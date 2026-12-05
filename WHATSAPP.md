@@ -4,7 +4,7 @@ Every notification email from tools.fortgreen.co.uk also goes out as a short Wha
 
 **Status: dry run.** Everything is logged, nothing is sent, until the token is saved and dry run is switched off.
 
-Done (5 Dec 2026): Meta app "Fort Green Reminders" (1682924030144820), messaging account FORT GREEN (WABA 2710105719448598, payment method added), number +44 20 8050 8509 connected (phone number ID 1485156928015842, saved in both projects), system user FGNotifications with a never-expiring token (whatsapp_business_messaging + management), and all 6 templates submitted as Utility, en_GB.
+Done (5 Dec 2026): Meta app "Fort Green Reminders" (1682924030144820), messaging account FORT GREEN (WABA 2710105719448598, payment method added), number +44 20 8050 8509 connected (phone number ID 1485156928015842, saved in both projects), system user FGNotifications with a never-expiring token (whatsapp_business_messaging + management), and the 4 Staff Check-In templates submitted as Utility, en_GB. fg_update and fg_team_alert were deleted (5 Dec) after Meta moved them to Marketing, so tools-site WhatsApp stays in dry run until new, more specific Utility templates replace them and wa_notify is pointed at those.
 
 ## How it works
 
