@@ -375,7 +375,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
         <details class="bk-form" id="gl-csv-d">
           <summary>Upload a list</summary>
           <div class="inner stack">
-            <p style="margin:0">Upload a CSV, or paste names from a spreadsheet: one guest per row, with columns for <strong>name</strong>, and optionally <strong>email</strong>, <strong>plus ones</strong> and <strong>note</strong>. A header row is detected automatically.</p>
+            <p style="margin:0">Upload a CSV, or paste names from a spreadsheet or an RSVP export: one guest per row, with columns for <strong>name</strong>, and optionally <strong>email</strong>, <strong>plus ones</strong> and <strong>note</strong>. A header row is detected automatically. People already on the list are skipped, so you can upload an updated list as often as you like and only new names are added.</p>
             <label class="f">CSV file <input type="file" id="gl-file" accept=".csv,text/csv,text/plain"></label>
             <label class="f">Or paste <textarea id="gl-paste" placeholder="Name, Email, Plus ones, Note&#10;Sam Jones, sam@example.com, 1, VIP"></textarea></label>
             <p class="hint" id="gl-preview"></p>
@@ -1076,7 +1076,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
     for (var i = 0; i < text.length; i++) {
       var c = text[i];
       if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
-      else if (c === '"') q = true;
+      else if (c === '"' && f.trim() === "") { q = true; f = ""; }
       else if (c === sep) { row.push(f); f = ""; }
       else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(f); rows.push(row); row = []; f = ""; }
       else f += c;
@@ -1084,24 +1084,45 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
     if (f || row.length) { row.push(f); rows.push(row); }
     rows = rows.map(function (r) { return r.map(function (x) { return x.trim(); }); }).filter(function (r) { return r.some(Boolean); });
     if (!rows.length) return [];
-    var h = rows[0].map(function (x) { return x.toLowerCase(); }), col = { name: -1, first: -1, last: -1, email: -1, plus: -1, note: -1 };
+    var h = rows[0].map(function (x) { return x.toLowerCase(); }), col = { name: -1, first: -1, last: -1, email: -1, plus: -1, note: -1, status: -1 };
     h.forEach(function (x, i) {
       if (/^(full ?name|name|guest( name)?)$/.test(x)) col.name = i; else if (/^first( ?name)?$/.test(x)) col.first = i; else if (/^(last|sur)( ?name)?$/.test(x)) col.last = i;
-      else if (/e-?mail/.test(x)) col.email = i; else if (/plus|guests?$|\+1|extra/.test(x)) col.plus = i; else if (/note|comment|info/.test(x)) col.note = i;
+      else if (/e-?mail/.test(x)) col.email = i; else if (/plus|guests?$|\+1|extra/.test(x)) col.plus = i; else if (/note|comment|info/.test(x)) col.note = i; else if (/^(status|rsvp|response|attending|going)/.test(x)) col.status = i;
     });
     var hasHeader = col.name > -1 || col.first > -1 || col.email > -1;
-    if (!hasHeader) col = { name: 0, first: -1, last: -1, email: 1, plus: 2, note: 3 };
-    return rows.slice(hasHeader ? 1 : 0).map(function (r) {
+    if (!hasHeader) col = { name: 0, first: -1, last: -1, email: 1, plus: 2, note: 3, status: -1 };
+    GL.notGoing = 0;
+    var out = [];
+    rows.slice(hasHeader ? 1 : 0).forEach(function (r) {
       var name = col.name > -1 ? r[col.name] : [r[col.first], col.last > -1 ? r[col.last] : ""].filter(Boolean).join(" ");
       var email = col.email > -1 ? r[col.email] || "" : "";
       if (!hasHeader && email && email.indexOf("@") < 0) email = "";
-      return { name: name || "", email: email, plus_ones: col.plus > -1 ? r[col.plus] || "0" : "0", note: col.note > -1 ? r[col.note] || "" : "" };
-    }).filter(function (g) { return g.name; });
+      var g = { name: name || "", email: email, plus_ones: col.plus > -1 ? r[col.plus] || "0" : "0", note: col.note > -1 ? r[col.note] || "" : "" };
+      if (col.status > -1 && NOT_GOING.test(r[col.status] || "")) { GL.notGoing++; return; }
+      // RSVP exports (Partiful, Luma, Eventbrite copied as text) can arrive as "Name Going 2026-11-17 11:45:38Z",
+      // sometimes several on one line: split them, keep the names, and leave out anyone not going.
+      if (RSVP.test(g.name)) {
+        var parts = g.name.split(RSVP_SPLIT), i;
+        for (i = 0; i + 1 < parts.length; i += 2) {
+          var nm = parts[i].trim(); if (!nm) continue;
+          if (NOT_GOING.test(parts[i + 1])) { GL.notGoing++; continue; }
+          out.push({ name: nm, email: "", plus_ones: "0", note: "" });
+        }
+        if (parts[i] && parts[i].trim()) out.push({ name: parts[i].trim(), email: "", plus_ones: "0", note: "" });
+        return;
+      }
+      if (g.name) out.push(g);
+    });
+    return out;
   }
+  var RSVP = /\b(going|not going|maybe|declined|invited|waitlist(?:ed)?)\s+\d{4}-\d{2}-\d{2}[t ]?\d{2}:\d{2}(?::\d{2})?z?/i;
+  var RSVP_SPLIT = /\s*\b(going|not going|maybe|declined|invited|waitlist(?:ed)?)\s+\d{4}-\d{2}-\d{2}[t ]?\d{2}:\d{2}(?::\d{2})?z?\s*/i;
+  var NOT_GOING = /^\s*(not going|no|declined?|cancell?ed|maybe|invited|waitlist(ed)?)\s*$/i;
   function previewCSV(text) {
     GL.rows = parseCSV(text || "");
     var withEmail = GL.rows.filter(function (g) { return /@/.test(g.email); }).length;
-    $("gl-preview").textContent = GL.rows.length ? GL.rows.length + " guest" + (GL.rows.length === 1 ? "" : "s") + " found, " + withEmail + " with an email (they’ll get a QR pass). First: " + GL.rows.slice(0, 3).map(function (g) { return g.name; }).join(", ") + (GL.rows.length > 3 ? "…" : "") : (text ? "No names found. Check there’s a name in each row." : "");
+    $("gl-preview").textContent = GL.rows.length ? GL.rows.length + " guest" + (GL.rows.length === 1 ? "" : "s") + " found, " + withEmail + " with an email (they’ll get a QR pass). First: " + GL.rows.slice(0, 3).map(function (g) { return g.name; }).join(", ") + (GL.rows.length > 3 ? "…" : "") : (text ? "No names found. Check there’s a name in each row." : "") +
+      (GL.notGoing ? " " + GL.notGoing + " not going (or maybe) left out." : "") + (GL.rows.length ? " Anyone already on the list is skipped, so it’s fine to upload an updated list." : "");
     $("gl-csv-go").disabled = !GL.rows.length;
   }
   $("gl-file").addEventListener("change", function () {
@@ -1116,7 +1137,8 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
     busy($("gl-csv-go"), true, "Adding…");
     try {
       var r = await api({ action: "guest_add", venue_id: S.venue, job_id: GL.job, rows: GL.rows, source: "csv" });
-      msg("ok", r.added + " guest" + (r.added === 1 ? "" : "s") + " added" + (r.skipped ? ", " + r.skipped + " skipped (blank or already on the list)" : "") + ". Anyone with an email has been sent their QR pass.");
+      var already = r.already != null ? r.already : r.skipped;
+      msg("ok", (r.added ? r.added + " new guest" + (r.added === 1 ? "" : "s") + " added" : "No new guests to add") + (already ? ", " + already + " already on the list" : "") + (r.blank ? ", " + r.blank + " blank row" + (r.blank === 1 ? "" : "s") + " skipped" : "") + "." + (r.added ? " Anyone with an email has been sent their QR pass." : ""));
       $("gl-file").value = ""; $("gl-paste").value = ""; previewCSV(""); loadGuests(true);
     } catch (x) { msg("fail", x.message); }
     busy($("gl-csv-go"), false, "Add these guests"); $("gl-csv-go").disabled = !GL.rows.length;
