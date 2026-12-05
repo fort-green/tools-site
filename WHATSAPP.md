@@ -2,7 +2,9 @@
 
 Every notification email from tools.fortgreen.co.uk also goes out as a short WhatsApp, to anyone who gave a mobile and ticked "Send me notifications on WhatsApp" on their profile. Email stays the main record. Staff Check-In shift reminders use the same Meta number (see `WHATSAPP-SETUP.md` in fort-green/staff-checkin).
 
-**Status: dry run.** Everything is logged, nothing is sent, until the Meta steps below are done.
+**Status: dry run.** Everything is logged, nothing is sent, until the token is saved and dry run is switched off.
+
+Done (5 Dec 2026): Meta app "Fort Green Reminders" (1682924030144820), messaging account FORT GREEN (WABA 2710105719448598, payment method added), number +44 20 8050 8509 connected (phone number ID 1485156928015842, saved in both projects), system user FGNotifications with a never-expiring token (whatsapp_business_messaging + management), and all 6 templates submitted as Utility, en_GB.
 
 ## How it works
 
@@ -28,12 +30,12 @@ from wa_private.log order by created_at desc limit 50;
 ## Templates
 
 **fg_update** (clients, users, artists)
-> Hi {{1}}, you have a new update from Fort Green: {{2}}. View it here: {{3}}
+> Hi {{1}}, you have a new update from Fort Green: {{2}}. View it here: {{3}} Thanks, Fort Green.
 
 Samples: `Amy` · `Extra staff confirmed: The Crown` · `https://tools.fortgreen.co.uk/portal/`
 
 **fg_team_alert** (Fort Green admins)
-> Fort Green Tools alert: {{1}}. Open it here: {{2}}
+> Fort Green Tools alert for the team: {{1}}. Please open it here to see the details: {{2}} Thank you.
 
 Samples: `New booking request: The Crown` · `https://tools.fortgreen.co.uk/portal/`
 
