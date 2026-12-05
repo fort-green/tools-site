@@ -127,6 +127,9 @@ input[type=time]{-webkit-appearance:none;appearance:none;display:block;min-width
 }
 
 .chip[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.chip.now{border-width:2px;border-color:var(--ok)}.chip .now-tag{display:inline-block;background:var(--ok);color:#fff;font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;padding:1px 5px;margin-right:6px;vertical-align:1px}
+.agenda .ad.on-now{border-bottom:2px solid var(--ink)}.agenda .ad.on-now h4{color:var(--ok)}
+.agenda .detail{margin:4px 0 6px}
 .agenda{display:none;border-top:1px solid var(--ink)}
 .agenda .ad{padding:12px 0;border-bottom:1px solid var(--line)}
 .agenda .ad h4{margin:0 0 8px;font-size:15px}
@@ -660,11 +663,14 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
     drawCal(gridStart, first);
   }
   function chip(s) {
-    var booked = s.staff.length, short = booked < s.staff_needed;
-    return '<button type="button" class="chip' + (short ? " short" : "") + '" data-shift="' + esc(s.id) + '" aria-pressed="' + (S.selected === s.id) + '">' +
-      esc(hm(s.starts_at)) + "–" + esc(hm(s.ends_at)) + " · " + booked + "/" + s.staff_needed + " staff" + (short ? " (to fill)" : "") + "</button>";
+    var booked = s.staff.length, short = booked < s.staff_needed, live = isLive(s);
+    return '<button type="button" class="chip' + (short ? " short" : "") + (live ? " now" : "") + '" data-shift="' + esc(s.id) + '" aria-pressed="' + (S.selected === s.id) + '">' +
+      (live ? '<span class="now-tag">On now</span>' : "") + esc(hm(s.starts_at)) + "–" + esc(hm(s.ends_at)) + " · " + booked + "/" + s.staff_needed + " staff" + (short ? " (to fill)" : "") + "</button>";
   }
+  // A shift is "on now" from its start until its end (a shift past midnight stays under the day it started).
+  function isLive(s) { var t = Date.now(); return new Date(s.starts_at) <= t && new Date(s.ends_at) > t; }
   function drawCal(gridStart, first) {
+    $("agenda").after($("detail")); // take the details card out of the list before it's redrawn
     var byDay = {};
     S.shifts.forEach(function (s) { var k = ymd(new Date(s.starts_at)); (byDay[k] = byDay[k] || []).push(s); });
     var today = ymd(new Date()), html = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(function (d) { return '<div class="dow">' + d + "</div>"; }).join("");
@@ -674,27 +680,35 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
     }
     $("cal").innerHTML = html;
     var days = Object.keys(byDay).sort().filter(function (k) { return k.slice(0, 7) === ymd(first).slice(0, 7); });
-    $("agenda").innerHTML = days.length ? days.map(function (k) { return '<div class="ad"><h4>' + esc(dayLong(k + "T12:00:00")) + "</h4>" + byDay[k].map(chip).join("") + "</div>"; }).join("") : "";
+    // Phones: shifts running now go first, under "On now", then the month's days.
+    var live = S.shifts.filter(isLive);
+    $("agenda").innerHTML = (live.length ? '<div class="ad on-now"><h4>On now</h4>' + live.map(chip).join("") + "</div>" : "") +
+      (days.length ? days.map(function (k) { return '<div class="ad"><h4>' + esc(dayLong(k + "T12:00:00")) + "</h4>" + byDay[k].map(chip).join("") + "</div>"; }).join("") : "");
   }
-  function showShift(id) {
+  function showShift(id, from) {
     var s = S.shifts.find(function (x) { return x.id === id; }); if (!s) return;
     S.selected = id;
     document.querySelectorAll(".chip").forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.shift === id ? "true" : "false"); });
     var booked = s.staff.length, toFill = Math.max(0, s.staff_needed - booked);
     var future = new Date(s.ends_at) > new Date(), soon = new Date(s.starts_at) - new Date() < 62 * 864e5;
     var people = s.staff.length ? s.staff.map(function (p) {
-      var st = p.checked_out ? '<span class="pill mute">Finished</span>' : p.checked_in ? '<span class="pill ok">On site</span>' : '<span class="pill warn">Booked</span>';
+      var st = p.checked_out ? '<span class="pill mute">Finished' + (p.checked_out_at ? " " + esc(hm(p.checked_out_at)) : "") + '</span>'
+        : p.checked_in ? '<span class="pill ok">On site' + (p.checked_in_at ? " since " + esc(hm(p.checked_in_at)) : "") + '</span>'
+        : new Date(s.ends_at) < new Date() ? '<span class="pill mute">Didn’t check in</span>' : '<span class="pill warn">Booked</span>';
       return "<li><span>" + esc(p.first_name) + "</span>" + st + "</li>";
     }).join("") : '<li><span class="hint">No one booked yet.</span></li>';
     $("detail").innerHTML = '<h3 class="display">' + esc(s.title || "Shift") + "</h3>" +
       '<p class="hint">' + esc(dayLong(s.starts_at)) + ", " + esc(hm(s.starts_at)) + " to " + esc(hm(s.ends_at)) + " · " + s.staff_needed + " needed, " + booked + " booked" + (toFill ? ", " + toFill + " still to fill" : "") + "</p>" +
       '<ul class="people">' + people + "</ul>" +
       (future && soon ? '<button class="btn" type="button" id="detail-more">Request extra staff</button>' : "");
-    $("detail").hidden = false;
+    // Open the details right under the shift that was tapped in the phone list; on the calendar they sit below it.
+    var det = $("detail"), group = from && from.closest(".ad");
+    if (group) group.appendChild(det); else $("agenda").after(det);
+    det.hidden = false;
     $("detail").scrollIntoView({ behavior: "smooth", block: "nearest" });
     var b = $("detail-more"); if (b) b.addEventListener("click", function () { S.preselect = id; S.tab = "extra"; setHash(); setTab("extra"); });
   }
-  ["cal", "agenda"].forEach(function (id) { $(id).addEventListener("click", function (e) { var b = e.target.closest("[data-shift]"); if (b) showShift(b.dataset.shift); }); });
+  ["cal", "agenda"].forEach(function (id) { $(id).addEventListener("click", function (e) { var b = e.target.closest("[data-shift]"); if (b) showShift(b.dataset.shift, b); }); });
   $("cal-prev").addEventListener("click", function () { S.month = new Date(S.month.getFullYear(), S.month.getMonth() - 1, 1); loadMonth(); });
   $("cal-next").addEventListener("click", function () { S.month = new Date(S.month.getFullYear(), S.month.getMonth() + 1, 1); loadMonth(); });
   $("cal-today").addEventListener("click", function () { S.month = monthStart(new Date()); loadMonth(); });
