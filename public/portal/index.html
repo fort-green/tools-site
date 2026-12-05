@@ -375,8 +375,8 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
         <details class="bk-form" id="gl-csv-d">
           <summary>Upload a list</summary>
           <div class="inner stack">
-            <p style="margin:0">Upload a CSV, or paste names from a spreadsheet or an RSVP export: one guest per row, with columns for <strong>name</strong>, and optionally <strong>email</strong>, <strong>plus ones</strong> and <strong>note</strong>. A header row is detected automatically. People already on the list are skipped, so you can upload an updated list as often as you like and only new names are added.</p>
-            <label class="f">CSV file <input type="file" id="gl-file" accept=".csv,text/csv,text/plain"></label>
+            <p style="margin:0">Upload a spreadsheet (CSV, Excel or Numbers) or an RSVP export such as Partiful, or paste names. We keep the <strong>name</strong>, and an <strong>email</strong>, <strong>plus ones</strong> or <strong>note</strong> column if there is one, and drop everything else. Anyone marked not going is left out, and a plus-one gets a note saying whose guest they are. People already on the list are skipped, so you can upload an updated list as often as you like and only new names are added.</p>
+            <label class="f">File (CSV, Excel or Numbers) <input type="file" id="gl-file" accept=".csv,.txt,.xlsx,.xls,.numbers,.ods,text/csv,text/plain"></label>
             <label class="f">Or paste <textarea id="gl-paste" placeholder="Name, Email, Plus ones, Note&#10;Sam Jones, sam@example.com, 1, VIP"></textarea></label>
             <p class="hint" id="gl-preview"></p>
             <div class="btnrow"><button class="btn" type="button" id="gl-csv-go" disabled>Add these guests</button></div>
@@ -1084,20 +1084,22 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
     if (f || row.length) { row.push(f); rows.push(row); }
     rows = rows.map(function (r) { return r.map(function (x) { return x.trim(); }); }).filter(function (r) { return r.some(Boolean); });
     if (!rows.length) return [];
-    var h = rows[0].map(function (x) { return x.toLowerCase(); }), col = { name: -1, first: -1, last: -1, email: -1, plus: -1, note: -1, status: -1 };
+    var h = rows[0].map(function (x) { return x.toLowerCase().trim(); }), col = { name: -1, first: -1, last: -1, email: -1, plus: -1, note: -1, status: -1, of: -1 };
     h.forEach(function (x, i) {
+      if (/(plus[ -]?one|guest) of$/.test(x)) { col.of = i; return; }
       if (/^(full ?name|name|guest( name)?)$/.test(x)) col.name = i; else if (/^first( ?name)?$/.test(x)) col.first = i; else if (/^(last|sur)( ?name)?$/.test(x)) col.last = i;
-      else if (/e-?mail/.test(x)) col.email = i; else if (/plus|guests?$|\+1|extra/.test(x)) col.plus = i; else if (/note|comment|info/.test(x)) col.note = i; else if (/^(status|rsvp|response|attending|going)/.test(x)) col.status = i;
+      else if (/e-?mail/.test(x)) col.email = i; else if (/plus|guests?$|\+1|extra/.test(x)) col.plus = i; else if (/note|comment|info/.test(x)) col.note = i; else if (/^(status|rsvp( status)?|response|attending|going)$/.test(x)) col.status = i;
     });
     var hasHeader = col.name > -1 || col.first > -1 || col.email > -1;
-    if (!hasHeader) col = { name: 0, first: -1, last: -1, email: 1, plus: 2, note: 3, status: -1 };
+    if (!hasHeader) col = { name: 0, first: -1, last: -1, email: 1, plus: 2, note: 3, status: -1, of: -1 };
     GL.notGoing = 0;
     var out = [];
     rows.slice(hasHeader ? 1 : 0).forEach(function (r) {
       var name = col.name > -1 ? r[col.name] : [r[col.first], col.last > -1 ? r[col.last] : ""].filter(Boolean).join(" ");
       var email = col.email > -1 ? r[col.email] || "" : "";
       if (!hasHeader && email && email.indexOf("@") < 0) email = "";
-      var g = { name: name || "", email: email, plus_ones: col.plus > -1 ? r[col.plus] || "0" : "0", note: col.note > -1 ? r[col.note] || "" : "" };
+      var of = col.of > -1 ? (r[col.of] || "").trim() : "";
+      var g = { name: name || "", email: email, plus_ones: col.plus > -1 ? r[col.plus] || "0" : "0", note: [col.note > -1 ? r[col.note] || "" : "", of ? "Guest of " + of : ""].filter(Boolean).join(". ") };
       if (col.status > -1 && NOT_GOING.test(r[col.status] || "")) { GL.notGoing++; return; }
       // RSVP exports (Partiful, Luma, Eventbrite copied as text) can arrive as "Name Going 2026-11-17 11:45:38Z",
       // sometimes several on one line: split them, keep the names, and leave out anyone not going.
@@ -1125,10 +1127,27 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
       (GL.notGoing ? " " + GL.notGoing + " not going (or maybe) left out." : "") + (GL.rows.length ? " Anyone already on the list is skipped, so it’s fine to upload an updated list." : "");
     $("gl-csv-go").disabled = !GL.rows.length;
   }
+  // Excel, Numbers and OpenDocument files are read in the browser with SheetJS (loaded the first time one is picked),
+  // turned into CSV from the first sheet, then read like any other list.
+  var sheetJS = null;
+  function loadSheetJS() {
+    return sheetJS || (sheetJS = new Promise(function (ok, no) {
+      var sc = document.createElement("script"); sc.src = "/vendor/xlsx-0.18.5.full.min.js";
+      sc.onload = function () { ok(window.XLSX); }; sc.onerror = function () { sheetJS = null; no(new Error("Couldn’t load the spreadsheet reader")); };
+      document.head.appendChild(sc);
+    }));
+  }
   $("gl-file").addEventListener("change", function () {
     var f = $("gl-file").files[0]; if (!f) return;
-    if (f.size > 2 * 1024 * 1024) { msg("fail", "That file is over 2 MB. Save it as a CSV with just the guest columns."); return; }
-    var rd = new FileReader(); rd.onload = function () { $("gl-paste").value = ""; previewCSV(String(rd.result)); }; rd.readAsText(f);
+    var sheet = /\.(xlsx|xls|numbers|ods)$/i.test(f.name);
+    if (f.size > (sheet ? 10 : 2) * 1024 * 1024) { msg("fail", "That file is too big. Save it with just the guest list on it."); return; }
+    $("gl-paste").value = "";
+    if (!sheet) { var rd = new FileReader(); rd.onload = function () { previewCSV(String(rd.result)); }; rd.readAsText(f); return; }
+    $("gl-preview").textContent = "Reading " + f.name + "…";
+    Promise.all([loadSheetJS(), f.arrayBuffer()]).then(function (a) {
+      var wb = a[0].read(new Uint8Array(a[1]), { type: "array" });
+      previewCSV(a[0].utils.sheet_to_csv(wb.Sheets[wb.SheetNames[0]], { blankrows: false }));
+    }).catch(function () { $("gl-preview").textContent = ""; msg("fail", "We couldn’t read that file. In Numbers or Excel, use File > Export To > CSV and upload that instead."); });
   });
   $("gl-paste").addEventListener("input", function () { $("gl-file").value = ""; previewCSV($("gl-paste").value); });
   $("gl-csv-go").addEventListener("click", async function () {
