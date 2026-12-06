@@ -69,8 +69,8 @@ input:focus,select:focus,textarea:focus{border-color:var(--ink);outline:none}
 .dc-tile b{display:block;font-size:40px;line-height:1} .dc-tile span{font-size:13px;font-weight:600;color:var(--muted)}
 .dc-h{margin:22px 0 8px;font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 .dc-chart{width:100%;height:auto;display:block;font:600 15px Manrope,Arial,sans-serif;fill:var(--muted)}
-.dc-bar{fill:var(--ink);opacity:.28} .dc-line{fill:none;stroke:var(--ok);stroke-width:3} .dc-axis{stroke:var(--line)} .dc-cap{stroke:var(--err);stroke-dasharray:5 5}
-.dc-key{display:inline-block;width:12px;height:10px;vertical-align:middle} .dc-key.bar{background:var(--ink);opacity:.28} .dc-key.line{height:3px;background:var(--ok)}
+.dc-in{fill:#1f9d55} .dc-out{fill:#d93025} .dc-line{fill:none;stroke:#2f7cf6;stroke-width:3} .dc-dot{fill:#2f7cf6} .dc-grid{stroke:var(--line);stroke-dasharray:2 4} .dc-axis{stroke:var(--line)} .dc-cap{stroke:var(--err);stroke-dasharray:5 5}
+.dc-key{display:inline-block;width:12px;height:10px;vertical-align:middle} .dc-key.in{background:#1f9d55} .dc-key.out{background:#d93025} .dc-key.line{height:3px;background:#2f7cf6}
 .dc-table{width:100%;border-collapse:collapse;font-size:15px} .dc-table th,.dc-table td{padding:8px 4px;border-bottom:1px solid var(--line);text-align:right}
 .dc-table th:first-child,.dc-table td:first-child{text-align:left} .dc-table th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 /* night reports */
@@ -1265,7 +1265,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
       ((s.counted_by || []).length ? '<p class="hint" style="margin:-4px 0 14px">Counted by ' + s.counted_by.map(function (c) { return esc(c.first_name); }).join(", ") + "</p>" : "") +
       '<div class="dc-tiles">' + tile(s.arrivals, "People in") + tile(pk ? pk.inside : 0, "Peak inside" + (pk ? ", " + esc(hm(pk.at)) : "")) +
         tile(bz ? esc(hm(bz.at)) : "–", "Busiest 15 min" + (bz ? ", " + bz.arrivals + " in" : "")) + (s.capacity ? tile(s.capacity, "Capacity") : "") + "</div>" +
-      '<h4 class="dc-h">Arrivals every 15 minutes</h4>' + countChart(tr.slots || [], s.capacity) +
+      '<h4 class="dc-h">Every 15 minutes</h4>' + countChart(tr.slots || [], s.capacity) +
       (groups.length > 1 ? '<h4 class="dc-h">By group</h4><table class="dc-table"><thead><tr><th>Group</th><th>In</th><th>Expected</th></tr></thead><tbody>' +
         groups.map(function (g) { return "<tr><td>" + esc(g.name) + "</td><td>" + g.arrivals + "</td><td>" + (g.expected || "–") + "</td></tr>"; }).join("") + "</tbody></table>" : "") +
       "</div>";
@@ -1306,25 +1306,31 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
       (r.notes ? '<h4 class="dc-h">Other notes</h4><p class="nr-notes">' + esc(r.notes) + "</p>" : "") +
       "</div>";
   }
+  // Per 15 minutes: green bar = people in, red bar = people out. Blue line = how many were inside
+  // at the end of each 15 minutes. One scale on the left for all three, in steps of 10.
   function countChart(slots, capacity) {
     if (!slots.length) return '<p class="hint">No counts.</p>';
-    var W = 760, H = 260, L = 60, B = 34, T = 24, n = slots.length, bw = (W - L - 8) / n;
-    var maxIn = Math.max.apply(null, [1].concat(slots.map(function (x) { return x.arrivals; })));
-    var maxInside = Math.max.apply(null, [1, capacity || 0].concat(slots.map(function (x) { return x.inside; })));
-    var y1 = function (v) { return T + (H - T - B) * (1 - v / maxIn); }, y2 = function (v) { return T + (H - T - B) * (1 - v / maxInside); };
-    var every = Math.ceil(n / 6), bars = "", labels = "", path = "";
+    var W = 760, H = 300, L = 48, R = 10, B = 40, T = 16, n = slots.length;
+    var biggest = Math.max.apply(null, [1, capacity || 0].concat(slots.map(function (x) { return Math.max(x.arrivals, x.departures || 0, x.inside); })));
+    var top = Math.max(10, Math.ceil(biggest / 10) * 10);
+    var step = top <= 100 ? 10 : Math.ceil(top / 100) * 10;   // steps of 10; wider only on very busy nights so labels don't overlap
+    var y = function (v) { return T + (H - T - B) * (1 - v / top); };
+    var sw = (W - L - R) / n, bw = Math.max(1, (sw - 4) / 2);
+    var every = Math.max(1, Math.ceil(n / 6)), grid = "", bars = "", labels = "", path = "", dots = "";
+    for (var v = 0; v <= top; v += step) grid += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) + '" class="' + (v ? "dc-grid" : "dc-axis") + '"/><text x="' + (L - 6) + '" y="' + (y(v) + 5).toFixed(1) + '" text-anchor="end">' + v + "</text>";
     slots.forEach(function (x, i) {
-      var cx = L + i * bw + bw / 2;
-      bars += '<rect x="' + (L + i * bw + 1).toFixed(1) + '" y="' + y1(x.arrivals).toFixed(1) + '" width="' + Math.max(1, bw - 2).toFixed(1) + '" height="' + (H - B - y1(x.arrivals)).toFixed(1) + '" class="dc-bar"><title>' + hm(x.at) + ": " + x.arrivals + " in, " + x.inside + " inside</title></rect>";
-      path += (i ? "L" : "M") + cx.toFixed(1) + "," + y2(x.inside).toFixed(1) + " ";
-      if (i % every === 0) labels += '<text x="' + cx.toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' + hm(x.at) + "</text>";
+      var bx = L + i * sw + 2, cx = L + i * sw + sw / 2, out = x.departures || 0;
+      var tip = "<title>" + hm(x.at) + ": " + x.arrivals + " in, " + out + " out, " + x.inside + " inside</title>";
+      bars += '<rect x="' + bx.toFixed(1) + '" y="' + y(x.arrivals).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + (y(0) - y(x.arrivals)).toFixed(1) + '" class="dc-in">' + tip + "</rect>" +
+        '<rect x="' + (bx + bw).toFixed(1) + '" y="' + y(out).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + (y(0) - y(out)).toFixed(1) + '" class="dc-out">' + tip + "</rect>";
+      path += (i ? "L" : "M") + cx.toFixed(1) + "," + y(x.inside).toFixed(1) + " ";
+      dots += '<circle cx="' + cx.toFixed(1) + '" cy="' + y(x.inside).toFixed(1) + '" r="3.5" class="dc-dot"/>';
+      if (i % every === 0) labels += '<text x="' + cx.toFixed(1) + '" y="' + (H - 12) + '" text-anchor="middle">' + hm(x.at) + "</text>";
     });
-    var cap = capacity ? '<line x1="' + L + '" x2="' + (W - 8) + '" y1="' + y2(capacity) + '" y2="' + y2(capacity) + '" class="dc-cap"/><text x="' + (W - 10) + '" y="' + (y2(capacity) - 6) + '" text-anchor="end">Capacity ' + capacity + "</text>" : "";
-    return '<svg viewBox="0 0 ' + W + " " + H + '" class="dc-chart" role="img" aria-label="People in per 15 minutes">' +
-      '<line x1="' + L + '" x2="' + (W - 8) + '" y1="' + (H - B) + '" y2="' + (H - B) + '" class="dc-axis"/>' +
-      '<text x="' + (L - 6) + '" y="' + (T + 8) + '" text-anchor="end">' + maxIn + ' in</text><text x="' + (L - 6) + '" y="' + (H - B) + '" text-anchor="end">0</text>' +
-      bars + cap + '<path d="' + path + '" class="dc-line"/>' + labels + "</svg>" +
-      '<p class="hint" style="font-size:13px;margin-top:6px"><span class="dc-key bar"></span> People in, per 15 min &nbsp; <span class="dc-key line"></span> Inside at the time</p>';
+    var cap = capacity ? '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(capacity) + '" y2="' + y(capacity) + '" class="dc-cap"/><text x="' + (W - R - 2) + '" y="' + (y(capacity) - 6) + '" text-anchor="end">Capacity ' + capacity + "</text>" : "";
+    return '<svg viewBox="0 0 ' + W + " " + H + '" class="dc-chart" role="img" aria-label="People in, out and inside every 15 minutes">' +
+      grid + bars + cap + '<path d="' + path + '" class="dc-line"/>' + dots + labels + "</svg>" +
+      '<p class="hint" style="font-size:13px;margin-top:6px"><span class="dc-key in"></span> In &nbsp; <span class="dc-key out"></span> Out &nbsp; <span class="dc-key line"></span> Inside the venue</p>';
   }
   $("dc-go").addEventListener("click", runCounts);
   $("nr-go").addEventListener("click", runReports);
